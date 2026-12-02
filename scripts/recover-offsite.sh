@@ -6,7 +6,14 @@ database_dir="$recovery_dir/database"
 uploads_dir="$recovery_dir/uploads"
 
 : "${RESTIC_REPOSITORY:?Set RESTIC_REPOSITORY}"
-: "${RESTIC_PASSWORD:?Set RESTIC_PASSWORD}"
+if [ -z "${RESTIC_PASSWORD:-}" ] && [ -n "${RESTIC_PASSWORD_FILE:-}" ]; then
+  [ -r "$RESTIC_PASSWORD_FILE" ] || {
+    echo "Restic password file is not readable: $RESTIC_PASSWORD_FILE" >&2
+    exit 1
+  }
+  export RESTIC_PASSWORD="$(cat "$RESTIC_PASSWORD_FILE")"
+fi
+: "${RESTIC_PASSWORD:?Set RESTIC_PASSWORD or RESTIC_PASSWORD_FILE}"
 
 mkdir -p "$database_dir" "$uploads_dir"
 if [ -n "$(find "$database_dir" "$uploads_dir" -mindepth 1 -print -quit)" ]; then
@@ -37,11 +44,25 @@ uploads_tar_path="$(snapshot_tar_path "$uploads_snapshot")"
   exit 1
 }
 
-restic dump "$database_snapshot" "$database_tar_path" > /tmp/towertrack-database.tar
-restic dump "$uploads_snapshot" "$uploads_tar_path" > /tmp/towertrack-uploads.tar
-tar -xf /tmp/towertrack-database.tar -C "$database_dir"
-tar -xf /tmp/towertrack-uploads.tar -C "$uploads_dir"
-rm -f /tmp/towertrack-database.tar /tmp/towertrack-uploads.tar
+temporary_dir="$(mktemp -d)"
+trap 'rm -rf "$temporary_dir"' EXIT HUP INT TERM
+database_tar="$temporary_dir/database.tar"
+uploads_tar="$temporary_dir/uploads.tar"
+restic dump "$database_snapshot" "$database_tar_path" > "$database_tar"
+restic dump "$uploads_snapshot" "$uploads_tar_path" > "$uploads_tar"
+
+validate_archive_paths() {
+  archive="$1"
+  if tar -tf "$archive" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+    echo "Recovery archive contains an unsafe path." >&2
+    exit 1
+  fi
+}
+
+validate_archive_paths "$database_tar"
+validate_archive_paths "$uploads_tar"
+tar -xf "$database_tar" -C "$database_dir"
+tar -xf "$uploads_tar" -C "$uploads_dir"
 
 dump_file="$(find "$database_dir" -type f -name '*.dump' -print -quit)"
 [ -n "$dump_file" ] || {

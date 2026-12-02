@@ -26,9 +26,23 @@ case "$mode" in
     echo "Local backup configuration and latest verified backup are healthy."
     ;;
   production)
-    : "${BACKUP_DATABASE_URL:?Set a dedicated direct production backup connection URL}"
     : "${RESTIC_REPOSITORY:?Set an encrypted off-site Restic repository}"
-    : "${RESTIC_PASSWORD:?Set a separate strong Restic encryption password}"
+    database_secret="${BACKUP_DATABASE_URL_SECRET_FILE:-./secrets/backup-database-url}"
+    restic_secret="${RESTIC_PASSWORD_SECRET_FILE:-./secrets/restic-password}"
+    aws_secret="${BACKUP_AWS_CREDENTIALS_FILE:-./secrets/backup-aws-credentials}"
+    for secret_file in "$database_secret" "$restic_secret" "$aws_secret"; do
+      [ -s "$secret_file" ] || {
+        echo "Production backup secret is missing or empty: $secret_file" >&2
+        exit 1
+      }
+    done
+    case "$(cat "$database_secret")" in
+      postgresql://*|postgres://*) ;;
+      *)
+        echo "Backup database secret must contain a PostgreSQL connection URL." >&2
+        exit 1
+        ;;
+    esac
     case "$RESTIC_REPOSITORY" in
       /*|./*|../*)
         echo "Production RESTIC_REPOSITORY must be off-host, not a local path." >&2

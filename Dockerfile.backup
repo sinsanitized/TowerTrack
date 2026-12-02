@@ -1,6 +1,6 @@
 FROM postgres:17-alpine
 
-RUN apk add --no-cache curl jq restic
+RUN apk add --no-cache curl jq restic util-linux
 
 COPY scripts/backup-database.sh /usr/local/bin/backup-database
 COPY scripts/backup-scheduler.sh /usr/local/bin/backup-scheduler

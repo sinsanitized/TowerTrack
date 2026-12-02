@@ -28,13 +28,19 @@ The Compose backup service:
 - writes to a `.partial` file until `pg_dump` succeeds;
 - validates the PostgreSQL archive catalog and minimum size;
 - writes a SHA-256 checksum and JSON manifest;
+- records expected core-table counts and an uploads inventory in the manifest;
 - snapshots the dump and uploads volume to encrypted Restic storage when set;
 - retains 35 daily and 12 monthly off-site snapshots by default;
 - publishes a `latest-success` marker only after every required step succeeds;
-- becomes unhealthy when the last success is too old or corrupt;
+- becomes unhealthy when the last success is too old, corrupt, or missing either
+  member of its exact off-site database/uploads pair;
 - optionally sends failure notifications to `BACKUP_ALERT_WEBHOOK`.
 
-Local dump sets are written under `backups/` and are ignored by Git.
+Local development dump sets are written under `backups/` and are ignored by
+Git. Production removes the plaintext staging set after the encrypted off-site
+pair is verified; failed staging files are also removed. Recovery therefore
+starts with `recover-latest-offsite.sh`, while Supabase PITR supplies the second
+database recovery layer.
 
 ## Local Docker operation
 
@@ -65,13 +71,16 @@ production path.
 
 1. Use a paid Supabase plan and enable Point-in-Time Recovery with at least a
    seven-day recovery window.
-2. Set `BACKUP_DATABASE_URL` to a dedicated, least-privilege direct database
-   connection. Do not expose it to browser code.
+2. Put a dedicated, least-privilege direct database connection URL in
+   `secrets/backup-database-url`. The production Compose file mounts it as a
+   Docker secret and never falls back to the application pooler.
 3. Create an off-host Restic repository in a separate storage account. Enable
    bucket versioning and immutable retention where supported.
-4. Set a unique `RESTIC_PASSWORD` and store it in the deployment secret store,
-   separately from the repository. Losing this password makes the backup
-   unreadable.
+4. Put a unique Restic password in `secrets/restic-password`. Put the storage
+   account credentials in `secrets/backup-aws-credentials` using the standard
+   AWS credentials-file format shown below. Keep both in the deployment secret
+   store and separately from the repository. Losing the Restic password makes
+   the backup unreadable.
 5. Grant the backup storage identity permission to create objects but restrict
    deletion and retention-policy changes.
 6. Configure `BACKUP_ALERT_WEBHOOK` or monitor the Compose health state with the
@@ -81,6 +90,21 @@ production path.
 ```bash
 ./scripts/check-backup-readiness.sh production
 docker compose -f docker-compose.supabase.yml up --build -d
+```
+
+The three secret files must be readable only by the deployment operator:
+
+```text
+# secrets/backup-database-url
+postgresql://backup_user:password@db.project.supabase.co:5432/postgres?sslmode=require
+
+# secrets/restic-password
+a-long-unique-backup-encryption-password
+
+# secrets/backup-aws-credentials
+[default]
+aws_access_key_id = ...
+aws_secret_access_key = ...
 ```
 
 When Object Lock prevents Restic from pruning expired packs, set
@@ -109,9 +133,9 @@ PostgreSQL container:
 ```
 
 The command checks the checksum when available, restores with
-`--exit-on-error`, confirms migration history, and reports aggregate counts for
-customers, systems, events, and audit records. It never connects to the live
-database.
+`--exit-on-error`, confirms every restored constraint is valid, and compares
+aggregate counts for customers, systems, events, and audit records with the
+backup-time manifest. It never connects to the live database.
 
 ## Restore into a recovery database
 
@@ -119,12 +143,15 @@ Restore into a new database whose name contains `restore`, `recovery`, `test`,
 or `e2e`:
 
 ```bash
+RESTORE_CONFIRM=RESTORE_towertrack_recovery \
 RESTORE_DATABASE_URL="postgresql://.../towertrack_recovery" \
   ./scripts/restore.sh backups/towertrack_YYYY-MM-DDTHH-MM-SSZ.dump
 ```
 
-The restore validates the archive and checksum before writing. It removes dump
-ownership and grants so recovery does not depend on the source server's roles.
+Every restore requires a typed confirmation containing the exact target
+database name. The restore validates the archive and checksum before writing.
+It removes dump ownership and grants so recovery does not depend on the source
+server's roles.
 
 Restoring over a database that looks live is refused. In a declared emergency,
 stop the web and proxy, record incident approval, and supply both safeguards:
@@ -144,8 +171,10 @@ selected recovery point.
 ## Upload recovery
 
 The backup service stores upload snapshots separately from database snapshots
-but pairs them with the database snapshot using the same UTC backup tag. Recover
-and validate the newest complete pair into an empty staging directory:
+but pairs them with the database snapshot using the same UTC backup tag. The
+healthcheck requires that exact pair and does not accept unrelated older
+snapshots. Recover and validate the newest complete pair into an empty staging
+directory:
 
 ```bash
 RESTIC_REPOSITORY="s3:..." RESTIC_PASSWORD="..." \
@@ -155,7 +184,14 @@ RESTIC_REPOSITORY="s3:..." RESTIC_PASSWORD="..." \
 
 After verification, the recovered dump can be passed directly to
 `scripts/restore.sh`; both `backups/` and `recovery/` are mounted into the
-recovery container.
+recovery container. The recovery helper builds and runs the backup tool image
+directly, so it does not depend on a working production Compose project.
+
+Database and file storage cannot form one PostgreSQL transaction. TowerTrack
+does not currently write application uploads, so this is not an active data
+consistency risk. Before adding an upload write path, require files to be stored
+durably before committing their database references and add reference-to-file
+reconciliation to the restore drill.
 
 During recovery:
 
@@ -177,8 +213,8 @@ recover files from a selected snapshot, use `restic dump` and extract into an
 empty staging directory; never extract directly over the live uploads volume:
 
 ```bash
-restic dump SNAPSHOT_ID /uploads-YYYY-MM-DDTHH-MM-SSZ.tar | tar -xf - -C /empty/staging/uploads
-restic dump SNAPSHOT_ID /database-YYYY-MM-DDTHH-MM-SSZ.tar | tar -xf - -C /empty/staging/database
+restic dump SNAPSHOT_ID /uploads.tar | tar -xf - -C /empty/staging/uploads
+restic dump SNAPSHOT_ID /database.tar | tar -xf - -C /empty/staging/database
 ```
 
 ## Drill record

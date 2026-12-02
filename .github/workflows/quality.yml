@@ -57,3 +57,106 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e:prepare
       - run: npm run test:e2e
+
+  backup-recovery:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: towertrack_backup_test
+          POSTGRES_USER: towertrack
+          POSTGRES_PASSWORD: towertrack
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U towertrack -d towertrack_backup_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://towertrack:towertrack@127.0.0.1:5432/towertrack_backup_test
+      RESTIC_PASSWORD: ci-backup-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma migrate deploy
+      - name: Build backup tool image
+        run: docker build -f Dockerfile.backup -t towertrack-backup-tools:ci .
+      - name: Create, retain, and restore paired backups
+        run: |
+          mkdir -p .ci-backups .ci-restic .ci-uploads
+          docker run --rm \
+            -e RESTIC_REPOSITORY=/restic \
+            -e RESTIC_PASSWORD \
+            -v "$PWD/.ci-restic:/restic" \
+            --entrypoint restic \
+            towertrack-backup-tools:ci init
+          for run_number in 1 2 3; do
+            docker run --rm --network host \
+              -e BACKUP_DATABASE_URL="$DATABASE_URL" \
+              -e BACKUP_DIR=/backups \
+              -e UPLOADS_DIR=/uploads \
+              -e RESTIC_REPOSITORY=/restic \
+              -e RESTIC_PASSWORD \
+              -e REQUIRE_OFFSITE_BACKUP=true \
+              -e BACKUP_OFFSITE_DAILY_RETENTION=1 \
+              -v "$PWD/.ci-backups:/backups" \
+              -v "$PWD/.ci-restic:/restic" \
+              -v "$PWD/.ci-uploads:/uploads:ro" \
+              --entrypoint /usr/local/bin/backup-database \
+              towertrack-backup-tools:ci
+            sleep 1
+          done
+          snapshot_count="$(docker run --rm \
+            -e RESTIC_REPOSITORY=/restic \
+            -e RESTIC_PASSWORD \
+            -v "$PWD/.ci-restic:/restic" \
+            --entrypoint restic \
+            towertrack-backup-tools:ci snapshots --json --tag towertrack | jq 'length')"
+          # Restic preserves one oldest monthly anchor plus the latest snapshot
+          # for each stable path. A host-scoped regression would leave six.
+          test "$snapshot_count" -eq 4
+          docker run --rm \
+            -e BACKUP_DIR=/backups \
+            -e RESTIC_REPOSITORY=/restic \
+            -e RESTIC_PASSWORD \
+            -e REQUIRE_OFFSITE_BACKUP=true \
+            -v "$PWD/.ci-backups:/backups:ro" \
+            -v "$PWD/.ci-restic:/restic:ro" \
+            --entrypoint /usr/local/bin/backup-healthcheck \
+            towertrack-backup-tools:ci
+          latest="$(awk -F '\t' '{print $2}' .ci-backups/latest-success)"
+          ./scripts/verify-backup.sh ".ci-backups/$latest"
+      - name: Reject an incomplete off-site pair
+        run: |
+          backup_tag="$(awk -F '\t' '{print $5}' .ci-backups/latest-success)"
+          upload_snapshot="$(docker run --rm \
+            -e RESTIC_REPOSITORY=/restic \
+            -e RESTIC_PASSWORD \
+            -v "$PWD/.ci-restic:/restic" \
+            --entrypoint restic \
+            towertrack-backup-tools:ci snapshots --json --tag uploads | \
+            jq -r --arg tag "$backup_tag" '.[] | select(.tags | index($tag)) | .id')"
+          docker run --rm \
+            -e RESTIC_REPOSITORY=/restic \
+            -e RESTIC_PASSWORD \
+            -v "$PWD/.ci-restic:/restic" \
+            --entrypoint restic \
+            towertrack-backup-tools:ci forget "$upload_snapshot"
+          if docker run --rm \
+            -e BACKUP_DIR=/backups \
+            -e RESTIC_REPOSITORY=/restic \
+            -e RESTIC_PASSWORD \
+            -e REQUIRE_OFFSITE_BACKUP=true \
+            -v "$PWD/.ci-backups:/backups:ro" \
+            -v "$PWD/.ci-restic:/restic:ro" \
+            --entrypoint /usr/local/bin/backup-healthcheck \
+            towertrack-backup-tools:ci; then
+            echo "Healthcheck accepted an incomplete off-site pair." >&2
+            exit 1
+          fi

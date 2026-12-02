@@ -26,15 +26,18 @@ if [ -f "$checksum_file" ]; then
 fi
 
 target_database="$(psql "$RESTORE_DATABASE_URL" -Atqc 'SELECT current_database();')"
+required_confirmation="RESTORE_${target_database}"
+[ "${RESTORE_CONFIRM:-}" = "$required_confirmation" ] || {
+  echo "Refusing to restore database '$target_database' without RESTORE_CONFIRM=$required_confirmation." >&2
+  exit 1
+}
 case "$target_database" in
   *test*|*e2e*|*restore*|*recovery*) ;;
   *)
-    required_confirmation="RESTORE_${target_database}"
-    if [ "${ALLOW_LIVE_RESTORE:-false}" != "true" ] || \
-      [ "${RESTORE_CONFIRM:-}" != "$required_confirmation" ]; then
+    if [ "${ALLOW_LIVE_RESTORE:-false}" != "true" ]; then
       echo "Refusing to restore database '$target_database'." >&2
       echo "Use an isolated target whose name contains test, e2e, restore, or recovery." >&2
-      echo "Emergency live restore requires ALLOW_LIVE_RESTORE=true and RESTORE_CONFIRM=$required_confirmation." >&2
+      echo "Emergency live restore also requires ALLOW_LIVE_RESTORE=true." >&2
       exit 1
     fi
     ;;

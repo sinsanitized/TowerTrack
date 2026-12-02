@@ -34,26 +34,29 @@ services:
       context: .
       dockerfile: Dockerfile.backup
     environment:
-      BACKUP_DATABASE_URL: ${BACKUP_DATABASE_URL:-${DATABASE_URL}}
+      BACKUP_DATABASE_URL_FILE: /run/secrets/backup_database_url
       BACKUP_DIR: /backups
       UPLOADS_DIR: /uploads
       BACKUP_CRON: ${BACKUP_CRON:-8 2 * * *}
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-35}
       BACKUP_MAXIMUM_AGE_SECONDS: ${BACKUP_MAXIMUM_AGE_SECONDS:-93600}
       BACKUP_MINIMUM_BYTES: ${BACKUP_MINIMUM_BYTES:-1024}
-      BACKUP_LOCK_STALE_SECONDS: ${BACKUP_LOCK_STALE_SECONDS:-21600}
+      KEEP_LOCAL_BACKUPS: "false"
       REQUIRE_OFFSITE_BACKUP: ${REQUIRE_OFFSITE_BACKUP:-true}
       RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}
-      RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}
+      RESTIC_PASSWORD_FILE: /run/secrets/restic_password
       BACKUP_ALERT_WEBHOOK: ${BACKUP_ALERT_WEBHOOK:-}
       BACKUP_NOTIFY_SUCCESS: ${BACKUP_NOTIFY_SUCCESS:-false}
       BACKUP_OFFSITE_DAILY_RETENTION: ${BACKUP_OFFSITE_DAILY_RETENTION:-35}
       BACKUP_OFFSITE_MONTHLY_RETENTION: ${BACKUP_OFFSITE_MONTHLY_RETENTION:-12}
       BACKUP_PRUNE_AFTER_RETENTION: ${BACKUP_PRUNE_AFTER_RETENTION:-true}
-      AWS_ACCESS_KEY_ID: ${BACKUP_AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${BACKUP_AWS_SECRET_ACCESS_KEY:-}
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/backup_aws_credentials
       AWS_DEFAULT_REGION: ${BACKUP_AWS_REGION:-}
       TZ: UTC
+    secrets:
+      - backup_database_url
+      - restic_password
+      - backup_aws_credentials
     volumes:
       - ./backups:/backups
       - ./recovery:/recovery
@@ -68,3 +71,10 @@ services:
 volumes:
   uploads:
   caddy_data:
+secrets:
+  backup_database_url:
+    file: ${BACKUP_DATABASE_URL_SECRET_FILE:-./secrets/backup-database-url}
+  restic_password:
+    file: ${RESTIC_PASSWORD_SECRET_FILE:-./secrets/restic-password}
+  backup_aws_credentials:
+    file: ${BACKUP_AWS_CREDENTIALS_FILE:-./secrets/backup-aws-credentials}

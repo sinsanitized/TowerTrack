@@ -67,4 +67,25 @@ summary="$(docker exec "$container_name" psql -U towertrack -d "$database_name" 
     '\''audits'\'', (SELECT count(*) FROM "AuditLog")
   );')"
 
+invalid_constraints="$(docker exec "$container_name" psql -U towertrack -d "$database_name" -Atqc \
+  'SELECT count(*) FROM pg_constraint WHERE NOT convalidated;')"
+[ "$invalid_constraints" -eq 0 ] || {
+  echo "Restored database contains $invalid_constraints unvalidated constraints." >&2
+  exit 1
+}
+
+manifest_file="${dump_file%.dump}.json"
+if [ -f "$manifest_file" ] && jq -e '.recordCounts' "$manifest_file" >/dev/null 2>&1; then
+  expected="$(jq -cS '.recordCounts' "$manifest_file")"
+  actual="$(printf '%s' "$summary" | jq -cS '.')"
+  [ "$actual" = "$expected" ] || {
+    echo "Restored row counts do not match the backup manifest." >&2
+    echo "Expected: $expected" >&2
+    echo "Actual:   $actual" >&2
+    exit 1
+  }
+else
+  echo "Legacy backup has no expected row counts; restore integrity was checked without count comparison." >&2
+fi
+
 echo "Backup restored and verified in an isolated database: $summary"
