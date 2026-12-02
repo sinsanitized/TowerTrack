@@ -21,10 +21,17 @@ Update with `git pull`, then `docker compose up --build -d`. Review schema chang
 1. Create a Supabase project and a dedicated Prisma database user.
 2. Copy `.env.example` to `.env` and replace every placeholder. Set `DATABASE_URL` to the Supavisor Session pooler URL on port `5432`, with `sslmode=require`.
 3. Keep `SEED_ON_EMPTY=false` and `DEMO_MODE=false`. Use a unique initial admin password and at least 32 random characters for `AUTH_SECRET`.
-4. Validate the resolved Compose configuration: `docker compose -f docker-compose.supabase.yml config`.
-5. Start the web and proxy services: `docker compose -f docker-compose.supabase.yml up --build -d`.
-6. Confirm startup and health: `docker compose -f docker-compose.supabase.yml logs web` and `curl http://towertrack.local/api/health`.
+4. Validate the Compose configuration without printing resolved secrets:
+   `docker compose -f docker-compose.supabase.yml config --quiet`.
+5. Configure the independent encrypted backup repository and enable Supabase
+   PITR as described in [BACKUP_RESTORE.md](BACKUP_RESTORE.md). Run
+   `./scripts/check-backup-readiness.sh production` and complete an isolated
+   restore drill before launch.
+6. Start the web, proxy, and backup services: `docker compose -f docker-compose.supabase.yml up --build -d`.
+7. Confirm application and backup health with
+   `docker compose -f docker-compose.supabase.yml ps`, inspect both service
+   logs, and call `curl http://towertrack.local/api/health`.
 
-On first startup, the container applies checked-in migrations and creates only the configured organization and administrator. Later startups preserve existing data and apply only pending migrations. The production Compose file intentionally has no local database or demo backup container.
+On first startup, the web container applies checked-in migrations and creates only the configured organization and administrator. Later startups preserve existing data and apply only pending migrations. Production uses Supabase as the database and a separate backup container for verified logical dumps, encrypted upload snapshots, and off-site retention.
 
 See [SUPABASE.md](SUPABASE.md) before connecting a production project.

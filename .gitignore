@@ -21,6 +21,8 @@ uploads/*
 
 backups/*
 !backups/.gitkeep
+recovery/*
+!recovery/.gitkeep
 
 # Local operational import artifacts
 reports/

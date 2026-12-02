@@ -1,0 +1,65 @@
+#!/bin/sh
+set -eu
+
+recovery_dir="${RECOVERY_DIR:-/recovery}"
+database_dir="$recovery_dir/database"
+uploads_dir="$recovery_dir/uploads"
+
+: "${RESTIC_REPOSITORY:?Set RESTIC_REPOSITORY}"
+: "${RESTIC_PASSWORD:?Set RESTIC_PASSWORD}"
+
+mkdir -p "$database_dir" "$uploads_dir"
+if [ -n "$(find "$database_dir" "$uploads_dir" -mindepth 1 -print -quit)" ]; then
+  echo "Recovery directories must be empty: $recovery_dir" >&2
+  exit 1
+fi
+
+snapshot_tar_path() {
+  snapshot_id="$1"
+  restic ls --json "$snapshot_id" | \
+    jq -r 'select(.struct_type == "node" and (.path | endswith(".tar"))) | .path' | \
+    head -n 1
+}
+
+database_snapshots="$(restic snapshots --json --tag database)"
+database_snapshot="$(printf '%s' "$database_snapshots" | jq -er 'sort_by(.time) | last | .id')"
+backup_tag="$(printf '%s' "$database_snapshots" | jq -er 'sort_by(.time) | last | .tags[] | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T"))')"
+uploads_snapshot="$(restic snapshots --json --tag uploads | jq -er --arg backup_tag "$backup_tag" '[.[] | select(.tags | index($backup_tag))] | sort_by(.time) | last | .id')"
+database_tar_path="$(snapshot_tar_path "$database_snapshot")"
+uploads_tar_path="$(snapshot_tar_path "$uploads_snapshot")"
+
+[ -n "$database_tar_path" ] || {
+  echo "Latest database snapshot contains no recovery archive." >&2
+  exit 1
+}
+[ -n "$uploads_tar_path" ] || {
+  echo "Latest uploads snapshot contains no recovery archive." >&2
+  exit 1
+}
+
+restic dump "$database_snapshot" "$database_tar_path" > /tmp/towertrack-database.tar
+restic dump "$uploads_snapshot" "$uploads_tar_path" > /tmp/towertrack-uploads.tar
+tar -xf /tmp/towertrack-database.tar -C "$database_dir"
+tar -xf /tmp/towertrack-uploads.tar -C "$uploads_dir"
+rm -f /tmp/towertrack-database.tar /tmp/towertrack-uploads.tar
+
+dump_file="$(find "$database_dir" -type f -name '*.dump' -print -quit)"
+[ -n "$dump_file" ] || {
+  echo "Recovered database set contains no dump." >&2
+  exit 1
+}
+checksum_file="${dump_file%.dump}.sha256"
+[ -f "$checksum_file" ] || {
+  echo "Recovered database set contains no checksum." >&2
+  exit 1
+}
+(cd "$database_dir" && sha256sum -c "$(basename "$checksum_file")")
+pg_restore -l "$dump_file" >/dev/null
+
+printf 'backup_tag=%s\ndatabase_snapshot=%s\nuploads_snapshot=%s\ndump=%s\n' \
+  "$backup_tag" \
+  "$database_snapshot" \
+  "$uploads_snapshot" \
+  "$(basename "$dump_file")" > "$recovery_dir/recovery-manifest"
+
+echo "Recovered and validated latest off-site backup pair in $recovery_dir"

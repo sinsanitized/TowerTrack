@@ -1,22 +1,189 @@
-# Backup and restore
+# Backup and recovery
 
-## Local Docker database
+TowerTrack protects two independent data sets:
 
-The backup container creates a compressed PostgreSQL dump daily and removes dumps older than 30 days. The host `backups/` directory retains them. Run `./scripts/backup.sh` for a manual dump.
+1. PostgreSQL compliance records, audit history, users, and configuration.
+2. Files in the `uploads` Docker volume.
 
-Restore in a maintenance window:
+A PostgreSQL dump does not contain uploaded files. Production recovery is not
+complete until both sets have been restored and checked together.
+
+## Recovery objectives
+
+- Database RPO: 15 minutes or less with Supabase PITR.
+- File RPO: 24 hours or less through the nightly encrypted Restic snapshot.
+- Full-service RTO: four hours.
+- Restore drill: monthly for the newest backup and quarterly for an older one.
+
+Backups are disaster-recovery copies, not the regulatory record-retention
+system. Required compliance history remains in the live application and audit
+log.
+
+## What the backup service guarantees
+
+The Compose backup service:
+
+- takes a backup immediately at startup and then at `BACKUP_CRON` in UTC;
+- prevents overlapping runs;
+- writes to a `.partial` file until `pg_dump` succeeds;
+- validates the PostgreSQL archive catalog and minimum size;
+- writes a SHA-256 checksum and JSON manifest;
+- snapshots the dump and uploads volume to encrypted Restic storage when set;
+- retains 35 daily and 12 monthly off-site snapshots by default;
+- publishes a `latest-success` marker only after every required step succeeds;
+- becomes unhealthy when the last success is too old or corrupt;
+- optionally sends failure notifications to `BACKUP_ALERT_WEBHOOK`.
+
+Local dump sets are written under `backups/` and are ignored by Git.
+
+## Local Docker operation
+
+Build and start the hardened backup service:
 
 ```bash
-docker compose stop web caddy
-./scripts/restore.sh backups/towertrack_YYYY-MM-DD_HH-MM-SS.dump
-docker compose start web caddy
-curl http://towertrack.local/api/health
+docker compose up --build -d backup
 ```
 
-Test restore on a separate Compose project before relying on it. Uploaded documents live in the `uploads` Docker volume and are not inside PostgreSQL dumps; back up that volume separately with an encrypted filesystem backup.
+Create a manual verified dump:
 
-## Supabase production database
+```bash
+./scripts/backup.sh
+```
 
-Use the backup and point-in-time recovery options configured for the Supabase project. Review retention and recovery coverage for the project's plan before production use. Test recovery into a separate project rather than overwriting the active database.
+Check health:
 
-The app's `uploads` volume is not stored in Supabase Postgres and is not included in database backups. Back it up separately, encrypted, or move document storage to a managed object-storage service before relying on the deployment for production records.
+```bash
+./scripts/check-backup-readiness.sh local
+docker compose logs backup
+```
+
+The local stack does not require off-site storage. Set
+`REQUIRE_OFFSITE_BACKUP=true` and the Restic variables to exercise the complete
+production path.
+
+## Production setup
+
+1. Use a paid Supabase plan and enable Point-in-Time Recovery with at least a
+   seven-day recovery window.
+2. Set `BACKUP_DATABASE_URL` to a dedicated, least-privilege direct database
+   connection. Do not expose it to browser code.
+3. Create an off-host Restic repository in a separate storage account. Enable
+   bucket versioning and immutable retention where supported.
+4. Set a unique `RESTIC_PASSWORD` and store it in the deployment secret store,
+   separately from the repository. Losing this password makes the backup
+   unreadable.
+5. Grant the backup storage identity permission to create objects but restrict
+   deletion and retention-policy changes.
+6. Configure `BACKUP_ALERT_WEBHOOK` or monitor the Compose health state with the
+   infrastructure alerting system.
+7. Validate configuration before deployment:
+
+```bash
+./scripts/check-backup-readiness.sh production
+docker compose -f docker-compose.supabase.yml up --build -d
+```
+
+When Object Lock prevents Restic from pruning expired packs, set
+`BACKUP_PRUNE_AFTER_RETENTION=false` and manage physical-object expiration with
+the bucket lifecycle policy. Continue retaining Restic snapshot metadata under
+the configured daily and monthly policy.
+
+Initialize a new Restic repository once, before starting production backups:
+
+```bash
+docker compose -f docker-compose.supabase.yml run --rm \
+  --entrypoint restic backup init
+```
+
+Supabase-managed backups are one recovery layer. The independent logical dumps
+remain necessary because project deletion also removes provider-managed
+backups. Supabase database backups do not include stored objects.
+
+## Safe restore verification
+
+Every release and monthly drill should restore the newest dump into a disposable
+PostgreSQL container:
+
+```bash
+./scripts/verify-backup.sh backups/towertrack_YYYY-MM-DDTHH-MM-SSZ.dump
+```
+
+The command checks the checksum when available, restores with
+`--exit-on-error`, confirms migration history, and reports aggregate counts for
+customers, systems, events, and audit records. It never connects to the live
+database.
+
+## Restore into a recovery database
+
+Restore into a new database whose name contains `restore`, `recovery`, `test`,
+or `e2e`:
+
+```bash
+RESTORE_DATABASE_URL="postgresql://.../towertrack_recovery" \
+  ./scripts/restore.sh backups/towertrack_YYYY-MM-DDTHH-MM-SSZ.dump
+```
+
+The restore validates the archive and checksum before writing. It removes dump
+ownership and grants so recovery does not depend on the source server's roles.
+
+Restoring over a database that looks live is refused. In a declared emergency,
+stop the web and proxy, record incident approval, and supply both safeguards:
+
+```bash
+docker compose -f docker-compose.supabase.yml stop web caddy
+ALLOW_LIVE_RESTORE=true \
+RESTORE_CONFIRM=RESTORE_postgres \
+RESTORE_DATABASE_URL="postgresql://.../postgres" \
+  ./scripts/restore.sh backups/towertrack_YYYY-MM-DDTHH-MM-SSZ.dump
+```
+
+Afterward, rotate custom database-role passwords, apply migrations, start the
+application, check `/api/health`, and reconcile records written after the
+selected recovery point.
+
+## Upload recovery
+
+The backup service stores upload snapshots separately from database snapshots
+but pairs them with the database snapshot using the same UTC backup tag. Recover
+and validate the newest complete pair into an empty staging directory:
+
+```bash
+RESTIC_REPOSITORY="s3:..." RESTIC_PASSWORD="..." \
+  ./scripts/recover-latest-offsite.sh recovery/latest
+./scripts/verify-backup.sh recovery/latest/database/towertrack_*.dump
+```
+
+After verification, the recovered dump can be passed directly to
+`scripts/restore.sh`; both `backups/` and `recovery/` are mounted into the
+recovery container.
+
+During recovery:
+
+1. Restore the database into an isolated environment.
+2. Restore the matching upload snapshot into an empty volume.
+3. Verify referenced files before opening the application to users.
+4. Preserve the damaged environment until the incident review is complete.
+
+Example inspection commands:
+
+```bash
+restic snapshots --tag database
+restic snapshots --tag uploads
+restic check
+```
+
+Restic stores each database set and upload set as an encrypted tar stream. To
+recover files from a selected snapshot, use `restic dump` and extract into an
+empty staging directory; never extract directly over the live uploads volume:
+
+```bash
+restic dump SNAPSHOT_ID /uploads-YYYY-MM-DDTHH-MM-SSZ.tar | tar -xf - -C /empty/staging/uploads
+restic dump SNAPSHOT_ID /database-YYYY-MM-DDTHH-MM-SSZ.tar | tar -xf - -C /empty/staging/database
+```
+
+## Drill record
+
+Record each drill's backup timestamp, checksum, selected recovery point,
+operator, start and finish times, restored row counts, upload verification,
+actual RPO/RTO, defects, and corrective actions. Production launch requires one
+successful full drill within the preceding 30 days.

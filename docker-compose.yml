@@ -50,17 +50,47 @@ services:
         condition: service_healthy
     restart: unless-stopped
   backup:
-    image: postgres:17-alpine
+    build:
+      context: .
+      dockerfile: Dockerfile.backup
     environment:
       PGPASSWORD: towertrack
-      TZ: America/New_York
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: towertrack
+      PGDATABASE: towertrack
+      BACKUP_DIR: /backups
+      UPLOADS_DIR: /uploads
+      BACKUP_CRON: ${BACKUP_CRON:-8 2 * * *}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-35}
+      BACKUP_MAXIMUM_AGE_SECONDS: ${BACKUP_MAXIMUM_AGE_SECONDS:-93600}
+      BACKUP_MINIMUM_BYTES: ${BACKUP_MINIMUM_BYTES:-1024}
+      BACKUP_LOCK_STALE_SECONDS: ${BACKUP_LOCK_STALE_SECONDS:-21600}
+      REQUIRE_OFFSITE_BACKUP: ${REQUIRE_OFFSITE_BACKUP:-false}
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}
+      BACKUP_ALERT_WEBHOOK: ${BACKUP_ALERT_WEBHOOK:-}
+      BACKUP_NOTIFY_SUCCESS: ${BACKUP_NOTIFY_SUCCESS:-false}
+      BACKUP_OFFSITE_DAILY_RETENTION: ${BACKUP_OFFSITE_DAILY_RETENTION:-35}
+      BACKUP_OFFSITE_MONTHLY_RETENTION: ${BACKUP_OFFSITE_MONTHLY_RETENTION:-12}
+      BACKUP_PRUNE_AFTER_RETENTION: ${BACKUP_PRUNE_AFTER_RETENTION:-true}
+      AWS_ACCESS_KEY_ID: ${BACKUP_AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${BACKUP_AWS_SECRET_ACCESS_KEY:-}
+      AWS_DEFAULT_REGION: ${BACKUP_AWS_REGION:-}
+      TZ: UTC
     volumes:
-      - ./scripts/backup-loop.sh:/usr/local/bin/backup-loop:ro
       - ./backups:/backups
-    entrypoint: ["/bin/sh", "/usr/local/bin/backup-loop"]
+      - ./recovery:/recovery
+      - uploads:/uploads:ro
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/backup-healthcheck"]
+      interval: 15m
+      timeout: 2m
+      retries: 3
+      start_period: 5m
     restart: unless-stopped
 volumes:
   postgres_data:

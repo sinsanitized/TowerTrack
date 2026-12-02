@@ -75,6 +75,11 @@ docker compose down
 
 PostgreSQL data, uploads, and Caddy data use persistent Docker volumes. The local stack also writes scheduled database backups to `./backups`.
 
+The backup service validates every dump, writes checksums and manifests, and can
+send encrypted database and upload snapshots to off-site Restic storage. See
+[Backup and recovery](BACKUP_RESTORE.md); a successful isolated restore drill is
+a production launch requirement.
+
 ## Run the application without Docker
 
 Provide a PostgreSQL `DATABASE_URL` and the authentication variables shown in `.env.example`, then run:

@@ -1,0 +1,18 @@
+FROM postgres:17-alpine
+
+RUN apk add --no-cache curl jq restic
+
+COPY scripts/backup-database.sh /usr/local/bin/backup-database
+COPY scripts/backup-scheduler.sh /usr/local/bin/backup-scheduler
+COPY scripts/backup-healthcheck.sh /usr/local/bin/backup-healthcheck
+COPY scripts/restore-database.sh /usr/local/bin/restore-database
+COPY scripts/recover-offsite.sh /usr/local/bin/recover-offsite
+
+RUN chmod 0555 \
+  /usr/local/bin/backup-database \
+  /usr/local/bin/backup-scheduler \
+  /usr/local/bin/backup-healthcheck \
+  /usr/local/bin/restore-database \
+  /usr/local/bin/recover-offsite
+
+ENTRYPOINT ["/usr/local/bin/backup-scheduler"]
