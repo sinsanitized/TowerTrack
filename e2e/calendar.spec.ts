@@ -35,8 +35,8 @@ test("scheduler creates and reviews linked chemical addition and cleaning visits
   await expect(
     dialog.getByRole("radio", { name: "All towers at this building" }),
   ).toBeEnabled();
-  await dialog.getByLabel("Chemical addition date").fill("2026-11-06");
-  await expect(dialog.getByLabel("Cleaning date")).toHaveValue("2026-11-07");
+  await dialog.getByLabel("Chemical addition date").fill("2026-07-10");
+  await expect(dialog.getByLabel("Cleaning date")).toHaveValue("2026-07-11");
   await dialog
     .getByText("3. Optional assignment and notes", { exact: true })
     .click();
@@ -59,7 +59,7 @@ test("scheduler creates and reviews linked chemical addition and cleaning visits
   ).toBeVisible();
   await expect(page.getByText(/Status: Planned/)).toHaveCount(2);
 
-  await page.getByLabel("Actual chemical addition date").fill("2026-11-06");
+  await page.getByLabel("Actual chemical addition date").fill("2026-07-10");
   await page.getByRole("button", { name: "Record chemical addition" }).click();
   await expect(
     page.getByText("Status: Completed", { exact: true }),
@@ -68,7 +68,7 @@ test("scheduler creates and reviews linked chemical addition and cleaning visits
   const towerChoices = page.locator('input[name="systemIds"]');
   await expect(towerChoices).toHaveCount(2);
   await towerChoices.first().check();
-  await page.getByLabel("Actual cleaning date").fill("2026-11-07");
+  await page.getByLabel("Actual cleaning date").fill("2026-07-11");
   await page.getByRole("button", { name: "Record selected cleanings" }).click();
   await expect(page.getByText("Cleaning recorded ✓")).toHaveCount(1);
 });
