@@ -207,8 +207,9 @@ test("Today stays focused on current-week work", async ({ page }) => {
     page.getByRole("heading", { name: "Work that can be completed together" }),
   ).toHaveCount(0);
   await expect(page.getByText("Shared valid completion dates")).toHaveCount(0);
-  const dueThisWeek = page.getByRole("link", {
-    name: "View all due this week",
+  const dueThisWeek = page.getByTestId("this-week-section").getByRole("link", {
+    name: "View all due this week →",
+    exact: true,
   });
   if (await dueThisWeek.isVisible())
     await expect(dueThisWeek).toHaveAttribute(

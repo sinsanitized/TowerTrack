@@ -7,10 +7,9 @@ async function confirmRecorder(recorder: Locator) {
 }
 
 async function openCompliancePreview(recorder: Locator) {
-  const preview = recorder
-    .getByRole("heading", { name: "Save impact" })
-    .locator("xpath=ancestor::section[1]");
-  await expect(preview).toBeVisible();
+  const summary = recorder.getByText(/^Save impact —/);
+  await summary.click();
+  const preview = summary.locator("..");
   await preview
     .getByText("View detailed compliance changes", { exact: true })
     .click();

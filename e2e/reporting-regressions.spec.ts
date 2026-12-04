@@ -69,13 +69,13 @@ test.beforeAll(async () => {
     data: {
       coolingTowerSystemId: system.id,
       eventType: "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
-      eventDate: asUtc("2026-10-01"),
+      eventDate: asUtc("2026-06-01"),
       recordedById: admin.id,
       details: { performedByResponsibility: "OUR_COMPANY" },
     },
   });
   await db.$transaction((tx) =>
-    rebuildSystemComplianceProjections(tx, system.id, "2026-11-24"),
+    rebuildSystemComplianceProjections(tx, system.id, "2026-07-13"),
   );
   const portal = await db.reportingObligation.findFirstOrThrow({
     where: {
@@ -118,7 +118,7 @@ test("records, corrects, and voids a late NYC portal submission", async ({
   await page.goto(
     `/systems/${systemId}?view=obligations&report=${portalObligationId}`,
   );
-  await page.getByLabel("Actual submission date · Required").fill("2026-10-10");
+  await page.getByLabel("Actual submission date · Required").fill("2026-06-10");
   await page
     .getByRole("button", { name: "Record NYC portal submission" })
     .click();
@@ -150,7 +150,7 @@ test("records, corrects, and voids a late NYC portal submission", async ({
   ).toBe(routineDeadline);
 
   await page.goto(`/systems/${systemId}/events/${firstSubmission.id}?edit=1`);
-  await page.getByLabel("Work completion date · Required").fill("2026-10-11");
+  await page.getByLabel("Work completion date · Required").fill("2026-06-11");
   await page
     .getByLabel("Correction reason (required)")
     .fill("Corrected from the portal confirmation record");
