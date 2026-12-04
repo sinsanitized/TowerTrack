@@ -130,11 +130,12 @@ jobs:
             -v "$PWD/.ci-restic:/restic:ro" \
             --entrypoint /usr/local/bin/backup-healthcheck \
             towertrack-backup-tools:ci
-          latest="$(awk -F '\t' '{print $2}' .ci-backups/latest-success)"
-          ./scripts/verify-backup.sh ".ci-backups/$latest"
+          # The backup container creates root-owned artifacts with umask 077.
+          latest="$(sudo awk -F '\t' '{print $2}' .ci-backups/latest-success)"
+          sudo ./scripts/verify-backup.sh ".ci-backups/$latest"
       - name: Reject an incomplete off-site pair
         run: |
-          backup_tag="$(awk -F '\t' '{print $5}' .ci-backups/latest-success)"
+          backup_tag="$(sudo awk -F '\t' '{print $5}' .ci-backups/latest-success)"
           upload_snapshot="$(docker run --rm \
             -e RESTIC_REPOSITORY=/restic \
             -e RESTIC_PASSWORD \
