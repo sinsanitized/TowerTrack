@@ -40,26 +40,37 @@ async function createNycTower(
   await expect(
     page.getByRole("heading", { name: "Add cooling tower details" }),
   ).toBeVisible();
+  await page
+    .getByRole("textbox", { name: "Tower name · Required" })
+    .fill("CT-1");
   await page.getByText("Add manufacturer (optional)", { exact: true }).click();
   await page.getByLabel("Manufacturer (optional)").fill("Lifecycle Works");
   await page.getByLabel("Model number").fill("LC-500");
   await page.getByLabel("Serial number").fill(`SER-${Date.now()}`);
-  await page.getByLabel("Tower location").fill("Roof, mechanical penthouse");
+  await page
+    .getByRole("textbox", { name: "Tower location · Required", exact: true })
+    .fill("Roof, mechanical penthouse");
   await page.getByLabel("Cooling Tower Tonnage").fill("500");
   await page.getByLabel("Operating schedule").selectOption("YEAR_ROUND");
   await page
     .getByLabel("Responsible party")
     .selectOption(legionellaResponsibility);
-  await page
-    .getByLabel("Jurisdiction", { exact: true })
-    .selectOption({ label: "New York, NY" });
-  await page.getByLabel("NYC Chapter 8 and NYS Part 4").check();
-  await page
-    .getByLabel("Profile version", { exact: true })
-    .selectOption("nyc-2026");
+  const jurisdiction = page.getByRole("combobox", {
+    name: /Tower jurisdiction/,
+  });
+  await expect(async () => {
+    await jurisdiction.selectOption({ label: "New York, NY" });
+    await expect(
+      page.getByText("NYC Chapter 8 and NYS Part 4 apply."),
+    ).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+  await expect(
+    page.getByText(/Using:.*NYC Chapter 8 2026 \+ NYS Part 4/),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Create cooling tower" }).click();
-  await expect(page.getByText("Cooling tower created")).toBeVisible();
-  await expect(page.getByText("Baseline required").first()).toBeVisible();
+  await expect(page.getByRole("status")).toContainText(
+    "Cooling tower created. Record the first verified real-world event to calculate its compliance requirements.",
+  );
   return page.url().split("?")[0];
 }
 
@@ -190,7 +201,11 @@ test("customer-managed sampling is excluded from TowerTrack work", async ({
     page.getByRole("link", { name: /Record .*sample/i }),
   ).toHaveCount(0);
   await page.goto(`/deadlines?q=${encodeURIComponent(name)}`);
-  await expect(page.getByText(name)).toHaveCount(0);
+  const deadlines = page.getByRole("region", { name: "Deadlines" });
+  await expect(
+    deadlines.getByRole("link", { name: /annual cleaning/i }),
+  ).toBeVisible();
+  await expect(deadlines.getByRole("link", { name: /sample/i })).toHaveCount(0);
 });
 
 test("new NYC tower completes an auditable lifecycle and one sample closes overlapping obligations", async ({
