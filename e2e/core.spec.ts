@@ -505,7 +505,7 @@ test("operations manager can open and correct an individual event", async ({
   await expect(
     page.getByRole("heading", { name: "Correction impact preview" }),
   ).toBeVisible();
-  await page.getByLabel(/date.*Required/).fill("2026-07-17");
+  await page.getByLabel(/date.*Required/).fill("2026-07-12");
   await page
     .getByLabel("Correction reason (required)")
     .fill("Verified against the signed field record");
