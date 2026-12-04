@@ -31,7 +31,8 @@ docker run \
   -d postgres:17-alpine >/dev/null
 
 attempt=0
-until docker exec "$container_name" pg_isready -U towertrack -d "$database_name" >/dev/null 2>&1; do
+# The temporary init server only listens on a Unix socket.
+until docker exec "$container_name" pg_isready -h 127.0.0.1 -U towertrack -d "$database_name" >/dev/null 2>&1; do
   attempt=$((attempt + 1))
   if [ "$attempt" -ge 30 ]; then
     echo "Disposable PostgreSQL did not become ready." >&2
