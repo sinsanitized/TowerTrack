@@ -191,6 +191,50 @@ integration.sequential("PostgreSQL compliance regressions", () => {
     expect(dateOnly(reopened.latestDueDate!)).toBe("2026-07-15");
   });
 
+  it("reopens an inspection deadline when the completing inspection is voided", async () => {
+    const { system, user } = await createTower({
+      label: "voided-inspection",
+      profileId: "nyc-2026",
+      configuration: "NYC_AND_NYS",
+    });
+    const record = (day: string) =>
+      db!.serviceEvent.create({
+        data: {
+          coolingTowerSystemId: system.id,
+          eventType: "QUARTERLY_INSPECTION_COMPLETED",
+          eventDate: asUtc(day),
+          recordedById: user.id,
+        },
+      });
+    const trigger = await record("2026-05-12");
+    const completion = await record("2026-07-10");
+    const rebuild = () =>
+      db!.$transaction((tx) =>
+        rebuildSystemComplianceProjections(tx, system.id, "2026-07-13"),
+      );
+    const obligation = () =>
+      db!.inspectionObligation.findFirstOrThrow({
+        where: { coolingTowerSystemId: system.id, triggerEventId: trigger.id },
+      });
+    await rebuild();
+    expect(await obligation()).toMatchObject({
+      status: "COMPLETED",
+      completedByEventId: completion.id,
+    });
+
+    await db!.serviceEvent.update({
+      where: { id: completion.id },
+      data: { status: "VOIDED" },
+    });
+    await rebuild();
+    const reopened = await obligation();
+    expect(reopened).toMatchObject({
+      status: "PENDING",
+      completedByEventId: null,
+    });
+    expect(dateOnly(reopened.latestDueDate!)).toBe("2026-08-10");
+  });
+
   it("isolates an explicitly assigned organization profile copy", async () => {
     const [towerA, towerB] = await Promise.all([
       createTower({

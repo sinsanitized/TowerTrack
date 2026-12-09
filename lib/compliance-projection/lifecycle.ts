@@ -25,7 +25,10 @@ export async function prepareProjectionRebuild(
     tx.inspectionObligation.deleteMany({
       where: {
         coolingTowerSystemId: systemId,
-        triggerEvent: { status: { not: "ACTIVE" } },
+        OR: [
+          { triggerEvent: { status: { not: "ACTIVE" } } },
+          { completedByEvent: { status: { not: "ACTIVE" } } },
+        ],
       },
     }),
     tx.reportingObligation.deleteMany({
