@@ -33,7 +33,11 @@ function activityMatches(
   category: ObligationCategory,
   type: string,
 ) {
-  if (category === "SAMPLE") return sampleActivityTypes.has(activityType);
+  if (category === "SAMPLE") {
+    if (type === "ROUTINE_BACTERIOLOGICAL_SAMPLE")
+      return activityType === "ROUTINE_BACTERIOLOGICAL_SAMPLE";
+    return sampleActivityTypes.has(activityType);
+  }
   if (category === "INSPECTION")
     return activityType === "COMPLIANCE_INSPECTION";
   if (category === "MAINTENANCE")

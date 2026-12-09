@@ -98,6 +98,127 @@ integration.sequential("PostgreSQL compliance regressions", () => {
     await db?.$disconnect();
   });
 
+  it("keeps scheduled sample families separate across rebuilds", async () => {
+    const { system, user } = await createTower({
+      label: "scheduled-sample-families",
+      profileId: "nyc-2026",
+      configuration: "NYC_AND_NYS",
+    });
+    const date = asUtc("2026-07-12");
+    const visit = await db!.visit.create({
+      data: {
+        buildingId: system.buildingId,
+        scheduledDate: date,
+        createdById: user.id,
+      },
+    });
+    const activities = await Promise.all(
+      (
+        ["ROUTINE_LEGIONELLA_SAMPLE", "ROUTINE_BACTERIOLOGICAL_SAMPLE"] as const
+      ).map((activityType) =>
+        db!.visitActivity.create({
+          data: {
+            visitId: visit.id,
+            coolingTowerSystemId: system.id,
+            activityType,
+            scheduledDate: date,
+            ruleProfileId: system.ruleProfileId,
+            sourceAuthority: "REGULATORY",
+          },
+        }),
+      ),
+    );
+    const legionella = await recordSample(system.id, user.id, "2026-07-08");
+    await db!.serviceEvent.create({
+      data: {
+        coolingTowerSystemId: system.id,
+        recordedById: user.id,
+        eventType: "BACTERIOLOGICAL_SAMPLE_COLLECTED",
+        eventDate: asUtc("2026-07-08"),
+      },
+    });
+    const rebuild = () =>
+      db!.$transaction((tx) =>
+        rebuildSystemComplianceProjections(tx, system.id, "2026-07-12"),
+      );
+    const state = () =>
+      db!.sampleObligation.findMany({
+        where: { coolingTowerSystemId: system.id },
+        select: { id: true, obligationType: true, status: true },
+        orderBy: { id: "asc" },
+      });
+    await rebuild();
+    const initial = await state();
+    for (const [index, type] of [
+      "ROUTINE_OPERATING_SAMPLE",
+      "ROUTINE_BACTERIOLOGICAL_SAMPLE",
+    ].entries()) {
+      const obligation = initial.find((item) => item.obligationType === type);
+      expect(obligation?.status).toBe("SCHEDULED");
+      const activity = await db!.visitActivity.findUniqueOrThrow({
+        where: { id: activities[index].id },
+      });
+      expect(activity.details).toMatchObject({
+        obligationIds: [obligation?.id],
+        schedulingWarning: null,
+      });
+    }
+    await rebuild();
+    expect(await state()).toEqual(initial);
+    await db!.serviceEvent.update({
+      where: { id: legionella.id },
+      data: { status: "VOIDED" },
+    });
+    await rebuild();
+    const unlinked = await db!.visitActivity.findUniqueOrThrow({
+      where: { id: activities[0].id },
+    });
+    expect(unlinked.details).toMatchObject({
+      obligationIds: [],
+      schedulingWarning: expect.any(String),
+    });
+  });
+
+  it("ignores unverified imports and rolls back an interrupted rebuild", async () => {
+    const { system, user } = await createTower({
+      label: "import-rollback",
+      profileId: "nyc-2026",
+      configuration: "NYC_AND_NYS",
+    });
+    await db!.serviceEvent.create({
+      data: {
+        coolingTowerSystemId: system.id,
+        recordedById: user.id,
+        eventType: "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
+        eventDate: asUtc("2026-07-01"),
+        details: { source: "LEGACY_EXCEL", verificationStatus: "UNVERIFIED" },
+      },
+    });
+    const where = { coolingTowerSystemId: system.id };
+    await db!.$transaction((tx) =>
+      rebuildSystemComplianceProjections(tx, system.id, "2026-07-12"),
+    );
+    expect(await db!.sampleObligation.count({ where })).toBe(0);
+    await expect(
+      db!.$transaction(async (tx) => {
+        await lockSystemCompliance(tx, system.id);
+        await tx.serviceEvent.create({
+          data: {
+            ...where,
+            recordedById: user.id,
+            eventType: "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
+            eventDate: asUtc("2026-07-08"),
+          },
+        });
+        await rebuildSystemComplianceProjections(tx, system.id, "2026-07-12");
+        expect(await tx.sampleObligation.count({ where })).toBeGreaterThan(0);
+        throw new Error("interrupt test transaction");
+      }),
+    ).rejects.toThrow("interrupt test transaction");
+    expect(await db!.serviceEvent.count({ where })).toBe(1);
+    expect(await db!.sampleObligation.count({ where })).toBe(0);
+  });
+
   it("preserves pre-shutdown misses and closes later routine deadlines", async () => {
     const { system, user } = await createTower({
       label: "shutdown-replay",
