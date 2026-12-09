@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { updateMonthlyTargetWindowAction } from "@/app/actions";
+import { updateMonthlyTargetWindowAction } from "@/app/actions/towers";
 import { SubmitButton } from "@/components/submit-button";
 
 function ordinal(day: number) {

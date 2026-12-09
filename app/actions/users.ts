@@ -5,8 +5,13 @@ import { UserRole } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { requireRole } from "@/lib/auth";
+import { clearSession, requireRole } from "@/lib/auth";
 import { db } from "@/lib/db";
+
+export async function logoutAction() {
+  await clearSession();
+  redirect("/login");
+}
 
 const manageableUserRoles = [
   UserRole.ADMIN,

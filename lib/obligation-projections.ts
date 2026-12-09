@@ -22,8 +22,6 @@ import { reconcilePlannedVisits } from "@/lib/compliance-projection/planned-visi
 import { createRuleConfigResolver } from "@/lib/compliance-projection/rules";
 import { finalizeProjectionStatus } from "@/lib/compliance-projection/status";
 
-export { projectionObligationId } from "@/lib/compliance-projection/data";
-
 export async function lockSystemCompliance(
   tx: ProjectionTransaction,
   systemId: string,

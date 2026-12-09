@@ -4,38 +4,17 @@ import {
   createRuleDefinitionAction,
   updateRuleDefinitionAction,
   updateRuleProfileAction,
-} from "@/app/actions";
+} from "@/app/actions/rule-profiles";
 import { SourceBadge } from "@/components/source-badge";
 import { SubmitButton } from "@/components/submit-button";
 import { todayDateOnly } from "@/lib/date";
 import { plainEnumLabel } from "@/lib/labels";
-import { nycRuleDisplayValues } from "@/lib/rule-profile";
+import {
+  nycRuleDisplayValues,
+  sourceAuthorities as authorities,
+  supportedRequirementTypes as requirementTypes,
+} from "@/lib/rule-profile";
 
-const authorities = [
-  "REGULATORY",
-  "GUIDANCE",
-  "COMPANY_POLICY",
-  "CONTRACT_REQUIREMENT",
-  "PENDING_REGULATION",
-  "UNKNOWN_REQUIRES_REVIEW",
-] as const;
-const requirementTypes = [
-  "ROUTINE_LEGIONELLA_SAMPLE",
-  "ROUTINE_BACTERIOLOGICAL_SAMPLE",
-  "COMPLIANCE_INSPECTION",
-  "PORTAL_SAMPLE_DATE",
-  "NYS_REGISTRY_REPORTING",
-  "ANNUAL_CERTIFICATION",
-  "SUMMERTIME_HYPERHALOGENATION",
-  "ANNUAL_CLEANING",
-  "STARTUP_CLEANING_DISINFECTION",
-  "STARTUP_SAMPLE",
-  "SHUTDOWN_REQUIREMENT",
-  "POST_CLEANING_SAMPLE",
-  "POST_DISINFECTION_SAMPLE",
-  "CUSTOMER_RECURRING_EVENT",
-  "COMPANY_POLICY_OBLIGATION",
-] as const;
 const customTriggerActivities = [
   "ROUTINE_LEGIONELLA_SAMPLE",
   "ROUTINE_BACTERIOLOGICAL_SAMPLE",

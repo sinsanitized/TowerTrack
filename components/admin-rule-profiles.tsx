@@ -1,4 +1,4 @@
-import { createCustomRuleProfileAction } from "@/app/actions";
+import { createCustomRuleProfileAction } from "@/app/actions/rule-profiles";
 import {
   AdminRuleProfileCard,
   type AdminRuleProfile,

@@ -15,7 +15,7 @@ import {
   Settings,
 } from "lucide-react";
 import type { UserRole } from "@prisma/client";
-import { logoutAction } from "@/app/actions";
+import { logoutAction } from "@/app/actions/users";
 import { GlobalSearch } from "@/components/global-search";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ComplianceTodayProvider } from "@/components/compliance-date";

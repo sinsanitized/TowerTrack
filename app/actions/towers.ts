@@ -517,3 +517,180 @@ export async function changeTowerRuleConfigurationAction(formData: FormData) {
   revalidatePath(`/systems/${system.id}`);
   redirect(`/systems/${system.id}?view=settings&rulesChanged=1`);
 }
+
+export async function updateMonthlyTargetWindowAction(formData: FormData) {
+  const user = await requireRole([
+    UserRole.ADMIN,
+    UserRole.OPERATIONS_MANAGER,
+    UserRole.SCHEDULER,
+  ]);
+  const parsed = z
+    .object({
+      systemId: z.string().min(1),
+      startDay: z.coerce.number().int().min(1).max(28),
+      endDay: z.coerce.number().int().min(1).max(28),
+      reason: z.string().trim().min(8).max(2000),
+    })
+    .parse({
+      systemId: String(formData.get("systemId") || ""),
+      startDay: formData.get("startDay"),
+      endDay: formData.get("endDay"),
+      reason: String(formData.get("reason") || ""),
+    });
+  if (parsed.endDay < parsed.startDay)
+    throw new Error("The target end day must be on or after the start day.");
+  const system = await db.coolingTowerSystem.findFirstOrThrow({
+    where: {
+      id: parsed.systemId,
+      active: true,
+      building: { customer: { organizationId: user.organizationId } },
+    },
+    select: { monthlyTargetStartDay: true, monthlyTargetEndDay: true },
+  });
+  await db.$transaction(async (tx) => {
+    await tx.coolingTowerSystem.update({
+      where: { id: parsed.systemId },
+      data: {
+        monthlyTargetStartDay: parsed.startDay,
+        monthlyTargetEndDay: parsed.endDay,
+      },
+    });
+    await rebuildSystemComplianceProjections(tx, parsed.systemId);
+    await tx.auditLog.create({
+      data: {
+        entityType: "CoolingTowerSystem",
+        entityId: parsed.systemId,
+        action: "UPDATED_MONTHLY_TARGET_WINDOW",
+        previousValue: {
+          startDay: system.monthlyTargetStartDay,
+          endDay: system.monthlyTargetEndDay,
+        },
+        newValue: { startDay: parsed.startDay, endDay: parsed.endDay },
+        reason: parsed.reason,
+        changedById: user.id,
+      },
+    });
+  });
+  revalidatePath("/");
+  revalidatePath("/deadlines");
+  revalidatePath(`/systems/${parsed.systemId}`);
+  redirect(`/systems/${parsed.systemId}?view=settings&targetWindow=1`);
+}
+
+export async function updateSeasonalSettingsAction(formData: FormData) {
+  const user = await requireRole([UserRole.ADMIN, UserRole.OPERATIONS_MANAGER]);
+  const optionalMonth = z.preprocess(
+    (value) => (value == null || value === "" ? null : value),
+    z.coerce.number().int().min(1).max(12).nullable(),
+  );
+  const optionalDay = z.preprocess(
+    (value) => (value == null || value === "" ? null : value),
+    z.coerce.number().int().min(1).max(31).nullable(),
+  );
+  const parsed = z
+    .object({
+      systemId: z.string().min(1),
+      operationPattern: z.enum(["YEAR_ROUND", "SEASONAL"]),
+      seasonStartMonth: optionalMonth,
+      seasonStartDay: optionalDay,
+      seasonEndMonth: optionalMonth,
+      seasonEndDay: optionalDay,
+      reason: z.string().trim().min(8).max(2000),
+    })
+    .parse({
+      systemId: String(formData.get("systemId") || ""),
+      operationPattern: String(formData.get("operationPattern") || ""),
+      seasonStartMonth: formData.get("seasonStartMonth"),
+      seasonStartDay: formData.get("seasonStartDay"),
+      seasonEndMonth: formData.get("seasonEndMonth"),
+      seasonEndDay: formData.get("seasonEndDay"),
+      reason: String(formData.get("reason") || ""),
+    });
+  const seasonal = parsed.operationPattern === "SEASONAL";
+  const validMonthDay = (month: number, day: number) => {
+    const test = new Date(Date.UTC(2024, month - 1, day));
+    return test.getUTCMonth() === month - 1 && test.getUTCDate() === day;
+  };
+  if (
+    seasonal &&
+    (parsed.seasonStartMonth == null ||
+      parsed.seasonStartDay == null ||
+      parsed.seasonEndMonth == null ||
+      parsed.seasonEndDay == null ||
+      !validMonthDay(parsed.seasonStartMonth, parsed.seasonStartDay) ||
+      !validMonthDay(parsed.seasonEndMonth, parsed.seasonEndDay))
+  ) {
+    throw new Error("Season start and end dates must be valid calendar dates.");
+  }
+  const existing = await db.coolingTowerSystem.findFirstOrThrow({
+    where: {
+      id: parsed.systemId,
+      building: { customer: { organizationId: user.organizationId } },
+    },
+    select: {
+      id: true,
+      seasonal: true,
+      operationPeriodType: true,
+      seasonStartMonth: true,
+      seasonStartDay: true,
+      seasonEndMonth: true,
+      seasonEndDay: true,
+      actualStartupDate: true,
+      actualShutdownDate: true,
+    },
+  });
+  const nextValue = {
+    seasonal,
+    operationPeriodType: seasonal ? "SEASONAL" : "YEAR_ROUND",
+    seasonStartMonth: seasonal
+      ? parsed.seasonStartMonth!
+      : existing.seasonStartMonth,
+    seasonStartDay: seasonal ? parsed.seasonStartDay! : existing.seasonStartDay,
+    seasonEndMonth: seasonal ? parsed.seasonEndMonth! : existing.seasonEndMonth,
+    seasonEndDay: seasonal ? parsed.seasonEndDay! : existing.seasonEndDay,
+  };
+  await db.$transaction(async (tx) => {
+    await tx.coolingTowerSystem.update({
+      where: { id: parsed.systemId },
+      data: nextValue,
+    });
+    await tx.reviewItem.updateMany({
+      where: {
+        entityType: "CoolingTowerSystem",
+        entityId: parsed.systemId,
+        title: "Operating schedule must be confirmed.",
+        status: "OPEN",
+      },
+      data: { status: "RESOLVED", resolvedAt: new Date() },
+    });
+    await rebuildSystemComplianceProjections(tx, parsed.systemId);
+    await tx.auditLog.create({
+      data: {
+        entityType: "CoolingTowerSystem",
+        entityId: parsed.systemId,
+        action: "UPDATED_SEASONAL_SETTINGS",
+        previousValue: {
+          seasonal: existing.seasonal,
+          operationPeriodType: existing.operationPeriodType,
+          seasonStartMonth: existing.seasonStartMonth,
+          seasonStartDay: existing.seasonStartDay,
+          seasonEndMonth: existing.seasonEndMonth,
+          seasonEndDay: existing.seasonEndDay,
+          actualStartupDate: existing.actualStartupDate
+            ? dateOnly(existing.actualStartupDate)
+            : null,
+          actualShutdownDate: existing.actualShutdownDate
+            ? dateOnly(existing.actualShutdownDate)
+            : null,
+        },
+        newValue: nextValue,
+        reason: parsed.reason,
+        changedById: user.id,
+      },
+    });
+  });
+  revalidatePath("/");
+  revalidatePath("/deadlines");
+  revalidatePath(`/systems/${parsed.systemId}`);
+  redirect(`/systems/${parsed.systemId}?view=settings&operationPattern=1`);
+}

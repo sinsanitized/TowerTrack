@@ -1,6 +1,33 @@
 import type { TowerRuleConfig } from "@/lib/obligation-engine";
 import { NYC_CHAPTER_8_RULES } from "@/lib/rules";
 
+export const sourceAuthorities = [
+  "REGULATORY",
+  "GUIDANCE",
+  "COMPANY_POLICY",
+  "CONTRACT_REQUIREMENT",
+  "PENDING_REGULATION",
+  "UNKNOWN_REQUIRES_REVIEW",
+] as const;
+
+export const supportedRequirementTypes = [
+  "ROUTINE_LEGIONELLA_SAMPLE",
+  "ROUTINE_BACTERIOLOGICAL_SAMPLE",
+  "COMPLIANCE_INSPECTION",
+  "PORTAL_SAMPLE_DATE",
+  "NYS_REGISTRY_REPORTING",
+  "ANNUAL_CERTIFICATION",
+  "SUMMERTIME_HYPERHALOGENATION",
+  "ANNUAL_CLEANING",
+  "STARTUP_CLEANING_DISINFECTION",
+  "STARTUP_SAMPLE",
+  "SHUTDOWN_REQUIREMENT",
+  "POST_CLEANING_SAMPLE",
+  "POST_DISINFECTION_SAMPLE",
+  "CUSTOMER_RECURRING_EVENT",
+  "COMPANY_POLICY_OBLIGATION",
+] as const;
+
 export type CompilableRuleDefinition = {
   id: string;
   revision: number;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { updateSeasonalSettingsAction } from "@/app/actions";
+import { updateSeasonalSettingsAction } from "@/app/actions/towers";
 import { SubmitButton } from "@/components/submit-button";
 
 const months = [

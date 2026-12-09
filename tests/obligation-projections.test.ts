@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { annualNysCertificationObligation } from "@/lib/obligation-engine";
-import { projectionObligationId } from "@/lib/obligation-projections";
+import { projectionObligationId } from "@/lib/compliance-projection/data";
 
 describe("projection obligation identity", () => {
   it("is stable when the same projection is rebuilt", () => {
