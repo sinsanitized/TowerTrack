@@ -20,17 +20,24 @@ import {
 
 const ComplianceTodayContext = createContext<string | null>(null);
 
-export function ComplianceTodayProvider({ children }: { children: ReactNode }) {
+export function ComplianceTodayProvider({
+  children,
+  fixedToday,
+}: {
+  children: ReactNode;
+  fixedToday?: string;
+}) {
   const [today, setToday] = useState(() => todayInTimeZone());
   useEffect(() => {
+    if (fixedToday) return;
     const timer = window.setInterval(() => {
       const current = todayInTimeZone();
       setToday((previous) => (previous === current ? previous : current));
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [fixedToday]);
   return (
-    <ComplianceTodayContext.Provider value={today}>
+    <ComplianceTodayContext.Provider value={fixedToday ?? today}>
       {children}
     </ComplianceTodayContext.Provider>
   );

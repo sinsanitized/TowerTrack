@@ -35,9 +35,11 @@ const moreNav = [
 export function AppShell({
   children,
   user,
+  fixedToday,
 }: {
   children: React.ReactNode;
   user: { name: string; role: UserRole };
+  fixedToday?: string;
 }) {
   const pathname = usePathname();
   const visibleMoreNav = moreNav.filter(
@@ -184,7 +186,7 @@ export function AppShell({
           </div>
           <ThemeToggle />
         </header>
-        <ComplianceTodayProvider>
+        <ComplianceTodayProvider fixedToday={fixedToday}>
           {breadcrumb.length > 0 && (
             <nav
               aria-label="Breadcrumb"
