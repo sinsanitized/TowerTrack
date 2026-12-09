@@ -16,13 +16,14 @@ test("operations manager can edit seasonal operation settings from a job", async
   page,
 }) => {
   await page.goto("/deadlines");
-  const systemUrl = await page
-    .getByRole("table", { name: "All cooling tower required work" })
-    .getByRole("row")
-    .nth(1)
+  const deadline = page
+    .getByRole("region", { name: "Deadlines" })
     .getByRole("link")
-    .first()
-    .getAttribute("href");
+    .first();
+  await expect(deadline).toHaveAttribute("href", /^\/systems\//);
+  const systemUrl = (await deadline.getAttribute("href"))?.match(
+    /^\/systems\/[^/?#]+/,
+  )?.[0];
   expect(systemUrl).toMatch(/^\/systems\//);
   await page.goto(`${systemUrl}?view=settings`);
 
