@@ -13,7 +13,13 @@ export async function prepareProjectionRebuild(
     tx.sampleObligation.deleteMany({
       where: {
         coolingTowerSystemId: systemId,
-        triggerEvent: { status: { not: "ACTIVE" } },
+        OR: [
+          { triggerEvent: { status: { not: "ACTIVE" } } },
+          {
+            completedByEventId: { not: null },
+            completedByEvent: { status: { not: "ACTIVE" } },
+          },
+        ],
       },
     }),
     tx.inspectionObligation.deleteMany({
