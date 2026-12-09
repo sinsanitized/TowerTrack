@@ -257,6 +257,9 @@ test("correction and reversion replay a post-disinfection sample window", async 
 test("startup immediately generates sampling and DOH reporting windows", async ({
   page,
 }) => {
+  await page.getByRole("button", { name: "Close event recorder" }).click();
+  await createNycTower(page, `Startup Tower ${Date.now()}`);
+  await page.getByRole("button", { name: "Record completed work" }).click();
   await page.getByText("Less common completed work", { exact: true }).click();
   await page.getByRole("button", { name: "Record startup" }).click();
   const recorder = page.locator("#record-event");

@@ -63,10 +63,27 @@ async function recordEvent(
   });
 }
 
+async function openAdvancedRequirements(page: Page) {
+  const summary = page.getByText("Reporting and advanced requirement details", {
+    exact: true,
+  });
+  const advanced = summary.locator("..");
+  if ((await advanced.getAttribute("open")) === null) await summary.click();
+  return advanced;
+}
+
 async function submitReport(page: Page, reportType: string, date: string) {
   const form = page.locator(
     `form:has(input[name="reportType"][value="${reportType}"])`,
   );
+  if (reportType !== "PORTAL_SAMPLE_DATE") {
+    const advanced = await openAdvancedRequirements(page);
+    await advanced
+      .locator('section[id^="reporting-"]')
+      .filter({ hasText: new RegExp(reportType.replaceAll("_", " "), "i") })
+      .getByRole("link", { name: "Record submission", exact: true })
+      .click();
+  }
   await expect(form).toBeVisible();
   await form.getByLabel("Submission date").fill(date);
   await form
@@ -77,6 +94,7 @@ async function submitReport(page: Page, reportType: string, date: string) {
           : "Record submission",
     })
     .click();
+  await expect(page).toHaveURL(/\bevent=/, { timeout: 60_000 });
   await expect(
     page.locator(`form:has(input[name="reportType"][value="${reportType}"])`),
   ).toHaveCount(0);
@@ -102,12 +120,12 @@ async function recordSampleAndPortal(
     sampleDate,
     "ELAP culture sample with signed chain of custody",
   );
-  await expect(
-    page.getByRole("heading", {
-      name: "Submit this sample date to the NYC Health Department portal",
-    }),
-  ).toBeVisible();
-  await page
+  const followUp = page.getByRole("heading", {
+    name: "Submit this sample date to the NYC Health Department portal",
+  });
+  await expect(followUp).toBeVisible();
+  await followUp
+    .locator("..")
     .getByRole("link", { name: "Record NYC portal submission" })
     .click();
   await submitReport(page, "PORTAL_SAMPLE_DATE", submissionDate);
@@ -165,7 +183,7 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
   await recordEvent(
     page,
     "Cleaning",
-    "2026-07-01",
+    "2026-06-24",
     "Initial cleaning and disinfection before first operation",
     async (form) => {
       await form.getByLabel("Startup cleaning and disinfection").check();
@@ -181,7 +199,7 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
   await recordEvent(
     page,
     "Record startup",
-    "2026-07-02",
+    "2026-06-25",
     "Commissioning startup after documented cleaning",
   );
   const samples = page
@@ -194,17 +212,17 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
     .last();
   await expect(samples.getByText("Startup sample").first()).toBeVisible();
   await expandObligation(samples, "Startup sample");
-  await expect(samples.getByText(/Jul 5, 2026/).first()).toBeVisible();
-  await expect(samples.getByText(/Jul 16, 2026/).first()).toBeVisible();
-  await submitReport(page, "STARTUP_DOH_NOTIFICATION", "2026-07-03");
+  await expect(samples.getByText(/Jun 28, 2026/).first()).toBeVisible();
+  await expect(samples.getByText(/Jul 9, 2026/).first()).toBeVisible();
+  await submitReport(page, "STARTUP_DOH_NOTIFICATION", "2026-06-26");
 
-  await recordSampleAndPortal(page, "2026-07-06", "2026-07-07");
+  await recordSampleAndPortal(page, "2026-06-29", "2026-06-30");
   await expect(samples.getByText("Startup sample")).toHaveCount(0);
   await expect(
     samples.getByText("Monthly Legionella sample").first(),
   ).toBeVisible();
   await expandObligation(samples, "Monthly Legionella sample");
-  await expect(samples.getByText(/Aug 6, 2026/).first()).toBeVisible();
+  await expect(samples.getByText(/Jul 30, 2026/).first()).toBeVisible();
   await page.getByRole("button", { name: "Record completed work" }).click();
   await expect(
     page.getByRole("button", { name: "Laboratory result" }),
@@ -223,17 +241,19 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
     }),
   ).toBeVisible();
   await expect(
-    page.locator("#record-event").getByLabel("Sample tested"),
+    page.locator('#record-event input[name="sampleEventId"]'),
   ).toHaveValue(/.+/);
+  await page.getByRole("button", { name: "Close event recorder" }).click();
+  await expect(page).toHaveURL(/\?view=history(?:#|$)/);
   await recordEvent(
     page,
     "Inspection",
-    "2026-07-06",
+    "2026-06-29",
     "Qualified-person commissioning inspection",
   );
   await page.getByRole("link", { name: "Work to do", exact: true }).click();
   await expect(
-    page.locator('time[datetime="2026-10-04"]:visible').first(),
+    page.locator('time[datetime="2026-09-27"]:visible').first(),
   ).toBeVisible();
 
   await page.getByRole("button", { name: "Record completed work" }).click();
@@ -243,7 +263,11 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
     .click();
   await page.getByRole("button", { name: "Disinfection" }).click();
   const recorder = page.locator("#record-event");
-  await recorder.getByLabel(/date.*Required/).fill("2026-07-06");
+  await recorder.getByLabel(/date.*Required/).fill("2026-06-29");
+  await recorder.getByText(/^Save impact —/).click();
+  await recorder
+    .getByText("View detailed compliance changes", { exact: true })
+    .click();
   await expect(
     recorder.getByText(/weekend dates inside this window/),
   ).toBeVisible();
@@ -253,13 +277,14 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
       .fill("Preventive disinfection with field treatment record");
   });
   await expandObligation(samples, "Post disinfection retest");
-  await expect(samples.getByText(/Jul 9, 2026/).first()).toBeVisible();
+  await expect(samples.getByText(/Jul 2, 2026/).first()).toBeVisible();
 
   await page.getByRole("link", { name: "Tower records", exact: true }).click();
   await page
-    .locator("#regulatory-events a")
+    .locator("#regulatory-events article")
     .filter({ hasText: "High legionella disinfection" })
-    .filter({ hasText: "Jul 6, 2026" })
+    .filter({ hasText: "Jun 29, 2026" })
+    .getByRole("link", { name: /View or edit event/ })
     .first()
     .click();
   await expect(
@@ -267,24 +292,26 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
       name: "The information is wrong—replace it with corrected information",
     }),
   ).toBeVisible();
-  await page.getByLabel(/date.*Required/).fill("2026-07-05");
-  await expect(page.getByLabel(/date.*Required/)).toHaveValue("2026-07-05");
+  await page.getByLabel(/date.*Required/).fill("2026-06-28");
+  await expect(page.getByLabel(/date.*Required/)).toHaveValue("2026-06-28");
   await page
     .getByLabel("Correction reason (required)")
     .fill("Corrected against the signed treatment ticket");
   await page.getByRole("button", { name: "Save corrected record" }).click();
   await expect(page.getByText(/Compliance record corrected/)).toBeVisible();
   await page.getByRole("link", { name: "Work to do", exact: true }).click();
+  await openAdvancedRequirements(page);
   await expect(samples.getByText("Post disinfection retest")).toHaveCount(1);
   await expect(
-    page.locator('time[datetime="2026-07-12"]:visible').first(),
+    page.locator('time[datetime="2026-07-05"]:visible').first(),
   ).toBeVisible();
 
   await page.getByRole("link", { name: "Tower records", exact: true }).click();
   await page
-    .locator("#regulatory-events a")
+    .locator("#regulatory-events article")
     .filter({ hasText: "High legionella disinfection" })
-    .filter({ hasText: "Jul 5, 2026" })
+    .filter({ hasText: "Jun 28, 2026" })
+    .getByRole("link", { name: /View or edit event/ })
     .first()
     .click();
   await page
@@ -296,6 +323,7 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
     page.getByText(/Compliance record marked invalid/),
   ).toBeVisible();
   await page.getByRole("link", { name: "Work to do", exact: true }).click();
+  await openAdvancedRequirements(page);
   await expect(samples.getByText("Post disinfection retest")).toHaveCount(0);
 
   await page.getByRole("link", { name: "Tower records", exact: true }).click();
@@ -306,18 +334,17 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
     .getByRole("link", { name: "Record lab result" })
     .click();
   await saveRecorder(page, async (form) => {
-    await form.getByLabel(/date.*Required/).fill("2026-07-10");
+    await form.getByLabel(/date.*Required/).fill("2026-07-08");
     await form
       .getByLabel("Notes")
       .fill("Final ELAP report reviewed by the qualified person");
-    await expect(form.getByLabel("Sample tested")).toBeVisible();
-    await expect(
-      form.getByLabel("Sample tested").locator("option:checked"),
-    ).toContainText("Monday 07/06/2026");
+    await expect(form.locator('input[name="sampleEventId"]')).toHaveValue(/.+/);
+    await expect(form.getByText(/Collected Monday 06\/29\/2026/)).toBeVisible();
     await form.getByLabel("Detected", { exact: true }).click();
     await form.getByLabel("Result (CFU/mL)").fill("250");
   });
   await page.getByRole("link", { name: "Work to do", exact: true }).click();
+  await openAdvancedRequirements(page);
   await expect(
     page.getByRole("heading", { name: "Level 3 corrective action" }).first(),
   ).toBeVisible();
@@ -328,12 +355,24 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
   await recordEvent(
     page,
     "Disinfection",
-    "2026-07-11",
+    "2026-07-09",
     "Corrective biocide response to the Level 3 result",
   );
   await expect(
-    page.getByRole("heading", { name: "Level 3 corrective action" }),
+    page
+      .getByRole("heading", { name: "All required work", exact: true })
+      .locator("..")
+      .getByRole("heading", { name: "Level 3 corrective action" }),
   ).toHaveCount(0);
+  const completedAction = page.locator('section[id^="reporting-"]').filter({
+    has: page.getByRole("heading", {
+      name: "Level 3 corrective action",
+      exact: true,
+    }),
+  });
+  await expect(
+    completedAction.getByText("Completed on time", { exact: true }),
+  ).toBeVisible();
   await expect(
     samples.getByText("Post disinfection retest").first(),
   ).toBeVisible();
@@ -350,17 +389,25 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
     .getByRole("link", { name: /Open tower:/ })
     .last()
     .click();
+  await expect(page).toHaveURL(/\/systems\/[a-z0-9]+#record-event$/);
+  await expect(
+    page.getByRole("heading", { name: "What happened?" }),
+  ).toBeVisible();
   await recordEvent(
     page,
     "Sample",
-    "2026-07-18",
+    "2026-07-12",
     "Technician collected one sample covering every compatible open window",
   );
   await expect(samples.getByText("Post disinfection retest")).toHaveCount(0);
   await expect(
-    page.locator('time[datetime="2026-08-18"]:visible').first(),
+    page.locator('time[datetime="2026-08-12"]:visible').first(),
   ).toBeVisible();
-  await expect(page.getByText("NYC portal follow-up").first()).toBeVisible();
+  await expect(
+    page.getByRole("heading", {
+      name: "Submit this sample date to the NYC Health Department portal",
+    }),
+  ).toBeVisible();
 });
 
 test("a year-round tower keeps one rolling sample clock and closes historical portal follow-ups", async ({
@@ -372,7 +419,7 @@ test("a year-round tower keeps one rolling sample clock and closes historical po
   await recordEvent(
     page,
     "Cleaning",
-    "2026-01-20",
+    "2026-05-08",
     "Startup cleaning before continuous year-round operation",
     async (form) => {
       await form.getByLabel("Startup cleaning and disinfection").check();
@@ -381,16 +428,13 @@ test("a year-round tower keeps one rolling sample clock and closes historical po
   await recordEvent(
     page,
     "Record startup",
-    "2026-02-01",
+    "2026-05-09",
     "Start of continuous operation",
   );
-  await submitReport(page, "STARTUP_DOH_NOTIFICATION", "2026-02-02");
+  await submitReport(page, "STARTUP_DOH_NOTIFICATION", "2026-05-10");
 
   for (const [sample, submitted] of [
-    ["2026-02-04", "2026-02-05"],
-    ["2026-03-07", "2026-03-08"],
-    ["2026-04-07", "2026-04-08"],
-    ["2026-05-08", "2026-05-09"],
+    ["2026-05-12", "2026-05-13"],
     ["2026-06-08", "2026-06-09"],
     ["2026-07-09", "2026-07-10"],
   ] as const) {
@@ -405,16 +449,35 @@ test("a year-round tower keeps one rolling sample clock and closes historical po
       }),
     })
     .last();
-  await expect(samples.getByText("Monthly Legionella sample")).toHaveCount(1);
-  await expect(samples.getByText(/Aug 9, 2026/).first()).toBeVisible();
-  await expect(page.getByText("NYC portal follow-up")).toHaveCount(0);
+  await expect(
+    samples.getByRole("heading", {
+      name: "Monthly Legionella sample",
+      exact: true,
+    }),
+  ).toHaveCount(1);
+  await expect(
+    samples.locator('time[datetime="2026-08-09"]:visible'),
+  ).toBeVisible();
+  const portalHistory = page.locator('section[id^="reporting-"]').filter({
+    has: page.getByRole("heading", {
+      name: "NYC portal follow-up",
+      exact: true,
+    }),
+  });
+  await expect(portalHistory).toHaveCount(3);
+  await expect(
+    portalHistory.getByText(/^Completed on time · Submitted/),
+  ).toHaveCount(3);
+  await expect(
+    portalHistory.getByRole("link", { name: "Record NYC portal submission" }),
+  ).toHaveCount(0);
   await expect(page.getByText("Overdue requirement")).toHaveCount(0);
 
   await page.goto(systemUrl);
   await recordEvent(
     page,
     "Cleaning",
-    "2026-07-21",
+    "2026-07-12",
     "Completed the required physical cleaning",
   );
   await expect(page.getByText("Compliance updated")).toBeVisible();
@@ -433,37 +496,33 @@ test("a seasonal tower preserves its history but stops the routine clock after s
     has: page.getByRole("button", { name: "Save operating schedule" }),
   });
   await seasonalForm.getByRole("radio", { name: /^Seasonal/ }).check();
-  await seasonalForm.getByLabel("Season start month").selectOption("1");
+  await seasonalForm.getByLabel("Season start month").selectOption("5");
   await seasonalForm.getByLabel("Season start day").fill("1");
   await seasonalForm.getByLabel("Season end month").selectOption("6");
   await seasonalForm.getByLabel("Season end day").fill("30");
   await seasonalForm
     .getByLabel("Reason for change")
-    .fill("Document January through June seasonal operation");
+    .fill("Document May through June seasonal operation");
   await seasonalForm
     .getByRole("button", { name: "Save operating schedule" })
     .click();
   await expect(
-    page.getByText("Seasonal Tower · Jan 1–Jun 30").first(),
+    page.getByText("Seasonal Tower · May 1–Jun 30").first(),
   ).toBeVisible();
 
   await recordEvent(
     page,
     "Cleaning",
-    "2025-12-20",
+    "2026-05-08",
     "Pre-startup seasonal cleaning and disinfection",
     async (form) => {
       await form.getByLabel("Startup cleaning and disinfection").check();
     },
   );
-  await recordEvent(page, "Record startup", "2026-01-01", "Seasonal startup");
-  await submitReport(page, "STARTUP_DOH_NOTIFICATION", "2026-01-02");
+  await recordEvent(page, "Record startup", "2026-05-09", "Seasonal startup");
+  await submitReport(page, "STARTUP_DOH_NOTIFICATION", "2026-05-10");
   for (const [sample, submitted] of [
-    ["2026-01-04", "2026-01-05"],
-    ["2026-02-04", "2026-02-05"],
-    ["2026-03-07", "2026-03-08"],
-    ["2026-04-07", "2026-04-08"],
-    ["2026-05-08", "2026-05-09"],
+    ["2026-05-12", "2026-05-13"],
     ["2026-06-08", "2026-06-09"],
   ] as const) {
     await recordSampleAndPortal(page, sample, submitted);
@@ -486,10 +545,13 @@ test("a seasonal tower preserves its history but stops the routine clock after s
     .last();
   await expect(samples.getByText("Monthly Legionella sample")).toHaveCount(0);
   await expect(page.getByText("Inactive").first()).toBeVisible();
+  await page.getByRole("link", { name: "Tower records", exact: true }).click();
   await expect(
     page
       .locator("#regulatory-events")
       .getByText("Routine legionella sample collected"),
-  ).toHaveCount(6);
+  ).toHaveCount(2);
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await page.getByText("More tower information", { exact: true }).click();
   await expect(page.getByText("No open summertime requirement")).toBeVisible();
 });
