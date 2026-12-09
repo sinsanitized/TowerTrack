@@ -1,4 +1,5 @@
 import { test, expect, type Locator } from "@playwright/test";
+import { createNycTower } from "./create-nyc-tower";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -273,24 +274,24 @@ test("startup immediately generates sampling and DOH reporting windows", async (
   await page.getByText("Less common completed work", { exact: true }).click();
   await page.getByRole("button", { name: "Record startup" }).click();
   const recorder = page.locator("#record-event");
-  await recorder.getByLabel(/date.*Required/).fill("2026-07-14");
+  await recorder.getByLabel(/date.*Required/).fill("2026-07-13");
   await recorder.getByText("Add notes (optional)", { exact: true }).click();
   await recorder.getByLabel("Notes").fill("Seasonal startup field record");
   const startupPreview = await openCompliancePreview(recorder);
   await expect(
     startupPreview.getByText(/Creates Startup sample/),
   ).toBeVisible();
-  await expect(startupPreview.getByText(/Jul 17, 2026/).first()).toBeVisible();
-  await expect(startupPreview.getByText(/Jul 28, 2026/).first()).toBeVisible();
+  await expect(startupPreview.getByText(/Jul 16, 2026/).first()).toBeVisible();
+  await expect(startupPreview.getByText(/Jul 27, 2026/).first()).toBeVisible();
   await expect(
-    startupPreview.getByText(/Creates Startup doh notification/),
+    startupPreview.getByText(/Creates Startup DOH notification/),
   ).toBeVisible();
   await expect(
     startupPreview.getByText(/Creates Startup cleaning and disinfection/),
   ).toBeVisible();
-  await expect(startupPreview.getByText(/Jun 29, 2026/).first()).toBeVisible();
-  await expect(startupPreview.getByText(/Jul 14, 2026/).first()).toBeVisible();
-  await expect(startupPreview.getByText(/Jul 19, 2026/).first()).toBeVisible();
+  await expect(startupPreview.getByText(/Jun 28, 2026/).first()).toBeVisible();
+  await expect(startupPreview.getByText(/Jul 13, 2026/).first()).toBeVisible();
+  await expect(startupPreview.getByText(/Jul 18, 2026/).first()).toBeVisible();
   await confirmRecorder(recorder);
 
   await expect(page).toHaveURL(/event=/);
@@ -304,7 +305,7 @@ test("startup immediately generates sampling and DOH reporting windows", async (
     .getByRole("heading", { name: "Startup maintenance requirements" })
     .locator("..");
   await maintenancePanel
-    .getByText("Required action, triggering event, and rule details")
+    .getByText("Required action, source record, and rule details")
     .first()
     .click();
   await maintenancePanel.getByText("Why?", { exact: true }).first().click();
@@ -324,7 +325,7 @@ test("emergency event creates an immediate sample without a made-up latest date"
     .click();
   const recorder = page.locator("#record-event");
   await recorder.getByLabel("Emergency trigger").selectOption("BIOCIDE_LOSS");
-  await recorder.getByLabel(/date.*Required/).fill("2026-07-14");
+  await recorder.getByLabel(/date.*Required/).fill("2026-07-13");
   await recorder.getByText("Add notes (optional)", { exact: true }).click();
   await recorder
     .getByLabel("Notes")
@@ -352,18 +353,23 @@ test("emergency event creates an immediate sample without a made-up latest date"
 test("Level 4 date-only result creates review reminders and a retest chain", async ({
   page,
 }) => {
+  await page.getByRole("button", { name: "Close event recorder" }).click();
+  await createNycTower(page, `Level 4 Tower ${Date.now()}`);
+  await page.getByRole("button", { name: "Record completed work" }).click();
   await page.getByRole("button", { name: "Sample" }).click();
   let recorder = page.locator("#record-event");
-  await recorder.getByLabel(/date.*Required/).fill("2026-07-14");
+  await recorder.getByLabel(/date.*Required/).fill("2026-07-13");
   await recorder.getByText("Add notes (optional)", { exact: true }).click();
   await recorder
     .getByLabel("Notes")
     .fill("Sample associated with the verified laboratory report");
   await confirmRecorder(recorder);
+  await expect(page).toHaveURL(/event=/);
 
+  await page.getByRole("button", { name: "Record completed work" }).click();
   await page.getByRole("button", { name: "Laboratory result" }).click();
   recorder = page.locator("#record-event");
-  await recorder.getByLabel(/date.*Required/).fill("2026-07-14");
+  await recorder.getByLabel(/date.*Required/).fill("2026-07-13");
   await recorder.getByLabel("Detected", { exact: true }).click();
   await recorder.getByLabel("Result (CFU/mL)").fill("1250");
   await recorder.getByText("Add notes (optional)", { exact: true }).click();
