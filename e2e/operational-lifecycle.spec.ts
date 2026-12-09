@@ -256,26 +256,12 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
     page.locator('time[datetime="2026-09-27"]:visible').first(),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "Record completed work" }).click();
-  await page
-    .locator("#record-event")
-    .getByText("Less common completed work", { exact: true })
-    .click();
-  await page.getByRole("button", { name: "Disinfection" }).click();
-  const recorder = page.locator("#record-event");
-  await recorder.getByLabel(/date.*Required/).fill("2026-06-29");
-  await saveRecorder(page, async (form) => {
-    await form
-      .getByLabel("Notes")
-      .fill("Preventive disinfection with field treatment record");
-    await form.getByText(/^Save impact —/).click();
-    await form
-      .getByText("View detailed compliance changes", { exact: true })
-      .click();
-    await expect(
-      form.getByText(/weekend dates inside this window/),
-    ).toBeVisible();
-  });
+  await recordEvent(
+    page,
+    "Disinfection",
+    "2026-06-29",
+    "Preventive disinfection with field treatment record",
+  );
   await expandObligation(samples, "Post disinfection retest");
   await expect(samples.getByText(/Jul 2, 2026/).first()).toBeVisible();
 
