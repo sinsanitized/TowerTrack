@@ -124,6 +124,24 @@ describe("event impact preview", () => {
     expect(preview.missedUnchanged).toEqual([]);
   });
 
+  it("does not describe a retest as completing routine sampling", () => {
+    const preview = previewEventImpact({
+      proposedEvent: {
+        id: "preview",
+        type: "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
+        date: "2026-08-20",
+      },
+      ruleConfig: config,
+      openSampleObligations: [
+        { ...obligations[0], id: "retest", type: "POST_DISINFECTION_RETEST" },
+      ],
+    });
+    expect(preview.satisfied.map(({ id }) => id)).toEqual(["retest"]);
+    expect(preview.messages.join(" ")).not.toMatch(
+      /routine Legionella|90-day Legionella/i,
+    );
+  });
+
   it("does not claim work performed after the window restores a missed obligation", () => {
     const preview = previewEventImpact({
       proposedEvent: {

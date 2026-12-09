@@ -889,11 +889,10 @@ export function previewEventImpact(input: {
       `This ${input.proposedEvent.type === "LEGIONELLA_RESULT_RECEIVED" ? "result" : "sample"} will be recorded as work performed by another vendor, not by our company.`,
     );
 
-  if (input.proposedEvent.type === "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED") {
-    if (satisfied.length)
-      messages.push(
-        "This sample will satisfy the open routine Legionella requirement.",
-      );
+  if (satisfied.some((item) => item.type === "ROUTINE_OPERATING_SAMPLE")) {
+    messages.push(
+      "This sample will satisfy the open routine Legionella requirement.",
+    );
     if (input.ruleConfig.isNyc && input.ruleConfig.includesNys)
       messages.push(
         "This one Legionella sample also counts toward the compatible New York State 90-day Legionella requirement; no duplicate sample is created.",
