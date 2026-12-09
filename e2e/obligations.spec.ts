@@ -101,41 +101,26 @@ test("disinfection choices explain corrective treatment and full remediation", a
 test("correction and reversion replay a post-disinfection sample window", async ({
   page,
 }) => {
-  const year = 2026;
-  const triggerDate = `${year}-08-06`;
-  const correctedDate = `${year}-08-08`;
-  const collectionDate = `${year}-08-12`;
-  for (const [eventType, eventDate] of [
-    ["High legionella disinfection", `Aug 6, ${year}`],
-    ["High legionella disinfection", `Aug 8, ${year}`],
-    ["Routine legionella sample collected", `Aug 12, ${year}`],
-  ]) {
-    let priorReplayEvent = page
-      .locator("#regulatory-events a")
-      .filter({ hasText: "Active" })
-      .filter({ hasText: eventType })
-      .filter({ hasText: eventDate });
-    while ((await priorReplayEvent.count()) > 0) {
-      await priorReplayEvent.first().click();
-      await page
-        .getByLabel("Reason this record is invalid · Required")
-        .fill("Remove an incomplete automated workflow-test record");
-      await page.getByLabel(/I understand this voids the record/).check();
-      await page.getByRole("button", { name: "Mark record invalid" }).click();
-      await expect(page).toHaveURL(/voidedEvent=1/, { timeout: 30_000 });
-      await expect(
-        page.getByRole("heading", { name: "Compliance updated" }),
-      ).toBeVisible({ timeout: 30_000 });
-      await expect(
-        page.getByText(/Compliance record marked invalid/),
-      ).toBeVisible();
-      priorReplayEvent = page
-        .locator("#regulatory-events a")
-        .filter({ hasText: "Active" })
-        .filter({ hasText: eventType })
-        .filter({ hasText: eventDate });
+  const records = page.locator("#regulatory-events article");
+  async function reopenRequirements() {
+    await page.getByRole("link", { name: "Work to do", exact: true }).click();
+    const summary = page.getByText(
+      "Reporting and advanced requirement details",
+      {
+        exact: true,
+      },
+    );
+    if ((await summary.locator("..").getAttribute("open")) === null) {
+      await summary.click();
     }
   }
+  await page.getByRole("button", { name: "Close event recorder" }).click();
+  await createNycTower(page, `Correction Replay Tower ${Date.now()}`);
+  const year = 2026;
+  const triggerDate = `${year}-07-07`;
+  const correctedDate = `${year}-07-08`;
+  const collectionDate = `${year}-07-12`;
+  await page.getByRole("button", { name: "Record completed work" }).click();
   await page.getByRole("button", { name: "Disinfection" }).click();
   let recorder = page.locator("#record-event");
   await recorder.getByLabel(/date.*Required/).fill(triggerDate);
@@ -152,22 +137,27 @@ test("correction and reversion replay a post-disinfection sample window", async 
   const sampling = page
     .getByRole("heading", { name: "Open Legionella sampling requirements" })
     .locator("xpath=ancestor::section[1]");
+  const retest = sampling
+    .locator("article")
+    .filter({ hasText: "Post disinfection retest" });
   await expect(
     sampling.getByText("Post disinfection retest").first(),
   ).toBeVisible();
   await expect(
-    sampling.locator(`time[datetime="${year}-08-13"]:visible`),
+    retest.locator(`time[datetime="${year}-07-14"]:visible`).first(),
   ).toBeVisible();
 
-  await page
-    .locator("#regulatory-events a")
+  await page.getByRole("link", { name: "Tower records", exact: true }).click();
+  await records
     .filter({ hasText: "High legionella disinfection" })
-    .filter({ hasText: `Aug 6, ${year}` })
+    .filter({ hasText: `Jul 7, ${year}` })
+    .getByRole("link", { name: /View or edit event/ })
     .first()
     .click();
-  await page.getByText("Advanced record actions", { exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Correct record details" }),
+    page.getByRole("heading", {
+      name: "The information is wrong—replace it with corrected information",
+    }),
   ).toBeVisible();
   await page.getByLabel(/date.*Required/).fill(correctedDate);
   await expect(page.getByLabel(/date.*Required/)).toHaveValue(correctedDate);
@@ -176,18 +166,18 @@ test("correction and reversion replay a post-disinfection sample window", async 
     .fill("Corrected against signed field service record");
   await page.getByRole("button", { name: "Save corrected record" }).click();
   await expect(page).toHaveURL(/correctedEvent=/, { timeout: 30_000 });
+  await expect(page.getByRole("status")).toContainText(
+    "Compliance record corrected",
+  );
+  await reopenRequirements();
   await expect(
-    page.getByRole("heading", { name: "Compliance updated" }),
-  ).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(/Compliance record corrected/)).toBeVisible();
-  await expect(
-    sampling.locator(`time[datetime="${year}-08-15"]:visible`),
+    retest.locator(`time[datetime="${year}-07-15"]:visible`).first(),
   ).toBeVisible();
 
-  const nextActionCallout = page.getByTestId("next-action-callout");
-  const recordResample = nextActionCallout.getByRole("link", {
-    name: "Record resample",
-  });
+  const recordResample = page
+    .getByRole("heading", { name: "All required work", exact: true })
+    .locator("..")
+    .getByRole("link", { name: "Record resample", exact: true });
   await expect(recordResample).toHaveAttribute(
     "href",
     /record=resample&obligation=/,
@@ -220,52 +210,48 @@ test("correction and reversion replay a post-disinfection sample window", async 
   ).toBeVisible();
   await expect(sampling.getByText("Post disinfection retest")).toHaveCount(0);
 
-  await page
-    .locator("#regulatory-events a")
+  await page.getByRole("link", { name: "Tower records", exact: true }).click();
+  await records
     .filter({ hasText: "Routine legionella sample collected" })
-    .filter({ hasText: `Aug 12, ${year}` })
+    .filter({ hasText: `Jul 12, ${year}` })
+    .getByRole("link", { name: /View or edit event/ })
     .first()
     .click();
   await page
     .getByLabel("Reason this record is invalid · Required")
     .fill("Completion record reverted for workflow verification");
-  await page.getByLabel(/I understand this voids the record/).check();
+  await page.getByLabel(/I understand this marks the record invalid/).check();
   await page.getByRole("button", { name: "Mark record invalid" }).click();
   await expect(page).toHaveURL(/voidedEvent=1/, { timeout: 30_000 });
-  await expect(
-    page.getByRole("heading", { name: "Compliance updated" }),
-  ).toBeVisible({ timeout: 30_000 });
-  await expect(
-    page.getByText(/Compliance record marked invalid/),
-  ).toBeVisible();
+  await expect(page.getByRole("status")).toContainText(
+    "Compliance record marked invalid",
+  );
+  await reopenRequirements();
   await expect(
     sampling.getByText("Post disinfection retest").first(),
   ).toBeVisible();
   await expect(
-    sampling.getByText(new RegExp(`Aug 15, ${year}`)).first(),
+    retest.locator(`time[datetime="${year}-07-15"]:visible`).first(),
   ).toBeVisible();
 
-  await page
-    .locator("#regulatory-events a")
+  await page.getByRole("link", { name: "Tower records", exact: true }).click();
+  await records
     .filter({ hasText: "High legionella disinfection" })
-    .filter({ hasText: `Aug 8, ${year}` })
+    .filter({ hasText: `Jul 8, ${year}` })
+    .getByRole("link", { name: /View or edit event/ })
     .first()
     .click();
   await page
     .getByLabel("Reason this record is invalid · Required")
     .fill("Triggering treatment record was entered for the wrong tower");
-  await page.getByLabel(/I understand this voids the record/).check();
+  await page.getByLabel(/I understand this marks the record invalid/).check();
   await page.getByRole("button", { name: "Mark record invalid" }).click();
   await expect(page).toHaveURL(/voidedEvent=1/, { timeout: 30_000 });
-  await expect(
-    page.getByRole("heading", { name: "Compliance updated" }),
-  ).toBeVisible({ timeout: 30_000 });
-  await expect(
-    page.getByText(/Compliance record marked invalid/),
-  ).toBeVisible();
-  await expect(sampling.getByText(new RegExp(`Aug 15, ${year}`))).toHaveCount(
-    0,
+  await expect(page.getByRole("status")).toContainText(
+    "Compliance record marked invalid",
   );
+  await reopenRequirements();
+  await expect(retest).toHaveCount(0);
 });
 
 test("startup immediately generates sampling and DOH reporting windows", async ({
