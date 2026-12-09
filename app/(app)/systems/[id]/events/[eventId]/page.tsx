@@ -15,10 +15,9 @@ import { plainEnumLabel } from "@/lib/labels";
 import { serviceResponsibilityLabel } from "@/lib/service-responsibility";
 import type { ServiceEventTypeValue } from "@/lib/service-events";
 import {
-  compileTowerRuleConfig,
-  composeTowerRuleProfiles,
-  resolveTowerRuleProfiles,
-} from "@/lib/rule-profile";
+  rulePreviewPeriods,
+  sharedRuleProfilesForReplay,
+} from "@/lib/compliance-projection/rules";
 import { eventEntryHref } from "@/lib/event-entry-intent";
 import { buildSampleChoices } from "@/lib/sample-choices";
 
@@ -93,54 +92,10 @@ export default async function EventPage({
     !Array.isArray(event.details)
       ? (event.details as Record<string, unknown>)
       : {};
-  const eventDate = dateOnly(event.eventDate);
-  const assignment = system.ruleAssignments.find(
-    (item) =>
-      dateOnly(item.effectiveStartDate) <= eventDate &&
-      (!item.effectiveEndDate || dateOnly(item.effectiveEndDate) >= eventDate),
+  const previewPeriods = rulePreviewPeriods(
+    system,
+    await db.ruleProfile.findMany(sharedRuleProfilesForReplay),
   );
-  const availableBaseProfiles = await db.ruleProfile.findMany({
-    where: {
-      organizationId: null,
-      jurisdictionMode: {
-        in: ["NYC_CHAPTER_8_2026_PLUS_NYS_PART_4", "NYS_PART_4_ONLY"],
-      },
-      OR: [
-        { effectiveStartDate: null },
-        { effectiveStartDate: { lte: event.eventDate } },
-      ],
-      AND: [
-        {
-          OR: [
-            { effectiveEndDate: null },
-            { effectiveEndDate: { gte: event.eventDate } },
-          ],
-        },
-      ],
-    },
-    include: { rules: true },
-    orderBy: { effectiveStartDate: "desc" },
-  });
-  const assignedProfile = assignment?.ruleProfile ?? system.ruleProfile;
-  const configuration = assignment?.configuration ?? system.ruleConfiguration;
-  const composedProfile = composeTowerRuleProfiles(
-    configuration,
-    resolveTowerRuleProfiles({
-      configuration,
-      sharedProfiles: availableBaseProfiles,
-      assignedProfile,
-      hasExplicitAssignment: Boolean(assignment),
-      organizationId: user.organizationId,
-    }),
-    assignedProfile.id,
-  );
-  const ruleConfig = compileTowerRuleConfig(composedProfile, {
-    operating: !["FULLY_SHUT_DOWN", "SEASONALLY_INACTIVE"].includes(
-      system.operatingStatus,
-    ),
-    monthlyTargetStartDay: system.monthlyTargetStartDay,
-    monthlyTargetEndDay: system.monthlyTargetEndDay,
-  });
   const canEdit =
     event.status === "ACTIVE" &&
     ["ADMIN", "OPERATIONS_MANAGER"].includes(user.role);
@@ -312,7 +267,7 @@ export default async function EventPage({
                 freeHalogenResidual: textDetail(details, "freeHalogenResidual"),
                 technician: textDetail(details, "technician"),
               }}
-              ruleConfig={ruleConfig}
+              rulePeriods={previewPeriods}
               availableSamples={availableSamples}
             />
           </div>

@@ -48,6 +48,26 @@ test.beforeEach(async ({ page }) => {
   ).toBeVisible();
 });
 
+test("recording blocks dates without configured rules and accepts covered dates", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Disinfection" }).click();
+  const recorder = page.locator("#record-event");
+  const date = recorder.getByLabel(/date.*Required/);
+  const save = recorder.getByRole("button", { name: "Save treatment" });
+  await date.fill("2026-04-01");
+  await expect(recorder.getByRole("alert")).toContainText(
+    "No complete compliance rules are configured for this date",
+  );
+  await expect(save).toBeDisabled();
+  await date.fill("2026-07-13");
+  await expect(save).toBeEnabled();
+  const preview = await openCompliancePreview(recorder);
+  await expect(
+    preview.getByText("Creates Post disinfection retest"),
+  ).toBeVisible();
+});
+
 test("disinfection choices explain corrective treatment and full remediation", async ({
   page,
 }) => {
@@ -159,6 +179,13 @@ test("correction and reversion replay a post-disinfection sample window", async 
       name: "The information is wrong—replace it with corrected information",
     }),
   ).toBeVisible();
+  await page.getByLabel(/date.*Required/).fill("2026-04-01");
+  await expect(
+    page.getByText(/No complete compliance rules are configured for this date/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save corrected record" }),
+  ).toBeDisabled();
   await page.getByLabel(/date.*Required/).fill(correctedDate);
   await expect(page.getByLabel(/date.*Required/)).toHaveValue(correctedDate);
   await page

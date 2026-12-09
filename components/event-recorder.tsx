@@ -7,8 +7,12 @@ import {
   previewEventImpact,
   type OpenSampleObligationForImpact,
   type RegulatoryEventType,
-  type TowerRuleConfig,
 } from "@/lib/obligation-engine";
+import {
+  missingRulesForDateMessage,
+  ruleConfigForPreviewDate,
+  type RulePreviewPeriod,
+} from "@/lib/compliance-projection/rules";
 import { ComplianceDate, ComplianceWindow } from "@/components/compliance-date";
 import { LegionellaResultInput } from "@/components/legionella-result-input";
 import { plainEnumLabel, requirementLabel } from "@/lib/labels";
@@ -36,7 +40,7 @@ const emergencyTypes = [
 export function EventRecorder({
   systemId,
   defaultDate,
-  ruleConfig,
+  rulePeriods,
   samplesAwaitingResults,
   initialSampleEventId,
   initialEventType,
@@ -51,7 +55,7 @@ export function EventRecorder({
 }: {
   systemId: string;
   defaultDate: string;
-  ruleConfig: TowerRuleConfig;
+  rulePeriods: RulePreviewPeriod[];
   samplesAwaitingResults: SampleChoice[];
   initialSampleEventId?: string;
   initialEventType?: RegulatoryEventType;
@@ -64,7 +68,6 @@ export function EventRecorder({
   returnTo?: string;
   intentContext?: EventEntryContext;
 }) {
-  const responseTimings = ruleConfig.responseTimings;
   const [ready, setReady] = useState(false);
   const [eventSelected, setEventSelected] = useState(
     Boolean(initialSampleEventId || initialEventType),
@@ -75,6 +78,11 @@ export function EventRecorder({
       : (initialEventType ?? "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED"),
   );
   const [eventDate, setEventDate] = useState("");
+  const ruleConfig = ruleConfigForPreviewDate(
+    rulePeriods,
+    eventDate || defaultDate,
+  );
+  const responseTimings = ruleConfig?.responseTimings;
   const [cfuPerMl, setCfuPerMl] = useState("");
   const [sampleEventId, setSampleEventId] = useState(
     initialSampleEventId ?? samplesAwaitingResults[0]?.id ?? "",
@@ -153,8 +161,9 @@ export function EventRecorder({
     legionellaResponsibility,
   );
   const preview = useMemo(() => {
-    if (!eventDate || (isResult && cfuPerMl === ""))
-      return { impact: null, error: null };
+    if (!eventDate) return { impact: null, error: null };
+    if (!ruleConfig) return { impact: null, error: missingRulesForDateMessage };
+    if (isResult && cfuPerMl === "") return { impact: null, error: null };
     try {
       return {
         impact: previewEventImpact({
@@ -788,7 +797,7 @@ export function EventRecorder({
                   How TowerTrack calculated this
                 </summary>
                 <p className="mt-2 text-blue-800">
-                  This preview uses the tower&apos;s current compliance rules.
+                  This preview uses the rules configured for the entered date.
                   Final requirements are generated only after the record is
                   saved.
                 </p>

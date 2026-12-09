@@ -12,8 +12,12 @@ import { LegionellaResultInput } from "@/components/legionella-result-input";
 import {
   projectEventObligations,
   type RegulatoryEventType,
-  type TowerRuleConfig,
 } from "@/lib/obligation-engine";
+import {
+  missingRulesForDateMessage,
+  ruleConfigForPreviewDate,
+  type RulePreviewPeriod,
+} from "@/lib/compliance-projection/rules";
 import {
   SERVICE_EVENT_TYPES,
   type ServiceEventTypeValue,
@@ -48,13 +52,13 @@ export function EventEditor({
   event,
   systemId,
   currentDate,
-  ruleConfig,
+  rulePeriods,
   availableSamples,
 }: {
   event: EditableEvent;
   systemId: string;
   currentDate: string;
-  ruleConfig: TowerRuleConfig;
+  rulePeriods: RulePreviewPeriod[];
   availableSamples: SampleChoice[];
 }) {
   const [eventType, setEventType] = useState<ServiceEventTypeValue>(
@@ -62,6 +66,7 @@ export function EventEditor({
   );
   const [editingType, setEditingType] = useState(false);
   const [eventDate, setEventDate] = useState(event.eventDate);
+  const ruleConfig = ruleConfigForPreviewDate(rulePeriods, eventDate);
   const [cfuPerMl, setCfuPerMl] = useState(event.cfuPerMl);
   const [sampleEventId, setSampleEventId] = useState(event.sampleEventId);
   const { dirty, markDirty, clearDirty } = useUnsavedChanges();
@@ -71,8 +76,10 @@ export function EventEditor({
   ].includes(eventType);
   const isHyper = eventType === "SUMMERTIME_HYPERHALOGENATION";
   const preview = useMemo(() => {
-    if (!eventDate || (isResult && cfuPerMl === ""))
-      return { projection: null, error: null };
+    if (!eventDate) return { projection: null, error: null };
+    if (!ruleConfig)
+      return { projection: null, error: missingRulesForDateMessage };
+    if (isResult && cfuPerMl === "") return { projection: null, error: null };
     try {
       return {
         projection: projectEventObligations(
@@ -315,7 +322,10 @@ export function EventEditor({
           </label>
         </div>
         <div className="mt-5 flex flex-wrap gap-3">
-          <SubmitButton pendingLabel="Saving corrected record…">
+          <SubmitButton
+            pendingLabel="Saving corrected record…"
+            disabled={Boolean(preview.error)}
+          >
             <Save size={17} /> Save corrected record
           </SubmitButton>
           <Link

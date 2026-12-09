@@ -10,7 +10,6 @@ import { complianceDashboardRows } from "@/lib/queries";
 import { db } from "@/lib/db";
 import {
   formatDate,
-  asUtc,
   dateOnly,
   todayDateOnly,
   workingDaysRemaining,
@@ -18,10 +17,9 @@ import {
 import { plainEnumLabel, requiredActionLabel } from "@/lib/labels";
 import { requireUser } from "@/lib/auth";
 import {
-  compileTowerRuleConfig,
-  composeTowerRuleProfiles,
-  resolveTowerRuleProfiles,
-} from "@/lib/rule-profile";
+  rulePreviewPeriods,
+  sharedRuleProfilesForReplay,
+} from "@/lib/compliance-projection/rules";
 import {
   canViewTowerSettings,
   resolveTowerDetailView,
@@ -225,31 +223,7 @@ export default async function SystemPage({
       orderBy: { changedAt: "desc" },
       include: { changedBy: { select: { name: true } } },
     }),
-    db.ruleProfile.findMany({
-      where: {
-        active: true,
-        organizationId: null,
-        jurisdictionMode: {
-          in: ["NYC_CHAPTER_8_2026_PLUS_NYS_PART_4", "NYS_PART_4_ONLY"],
-        },
-        AND: [
-          {
-            OR: [
-              { effectiveStartDate: null },
-              { effectiveStartDate: { lte: asUtc(todayDateOnly()) } },
-            ],
-          },
-          {
-            OR: [
-              { effectiveEndDate: null },
-              { effectiveEndDate: { gte: asUtc(todayDateOnly()) } },
-            ],
-          },
-        ],
-      },
-      include: { rules: true },
-      orderBy: { effectiveStartDate: "desc" },
-    }),
+    db.ruleProfile.findMany(sharedRuleProfilesForReplay),
   ]);
   if (!system || !dashboardRow) notFound();
   const upcomingCleaningJobs = await db.cleaningJob.findMany({
@@ -572,34 +546,7 @@ export default async function SystemPage({
         },
       ].filter((item): item is NonNullable<typeof item> => item != null)
     : [];
-  const currentAssignment = system.ruleAssignments.find(
-    (assignment) =>
-      dateOnly(assignment.effectiveStartDate) <= today &&
-      (!assignment.effectiveEndDate ||
-        dateOnly(assignment.effectiveEndDate) >= today),
-  );
-  const currentConfiguration =
-    currentAssignment?.configuration ?? system.ruleConfiguration;
-  const currentAssignedProfile =
-    currentAssignment?.ruleProfile ?? system.ruleProfile;
-  const composedRuleProfile = composeTowerRuleProfiles(
-    currentConfiguration,
-    resolveTowerRuleProfiles({
-      configuration: currentConfiguration,
-      sharedProfiles: availableRuleProfiles,
-      assignedProfile: currentAssignedProfile,
-      hasExplicitAssignment: Boolean(currentAssignment),
-      organizationId: user.organizationId,
-    }),
-    currentAssignedProfile.id,
-  );
-  const ruleConfig = compileTowerRuleConfig(composedRuleProfile, {
-    operating: !["FULLY_SHUT_DOWN", "SEASONALLY_INACTIVE"].includes(
-      system.operatingStatus,
-    ),
-    monthlyTargetStartDay: system.monthlyTargetStartDay,
-    monthlyTargetEndDay: system.monthlyTargetEndDay,
-  });
+  const previewPeriods = rulePreviewPeriods(system, availableRuleProfiles);
   const recordedPortalFollowUp =
     recordedEvent?.eventType === "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED"
       ? system.reportingObligations.find(
@@ -665,7 +612,7 @@ export default async function SystemPage({
               towerName={towerTitle}
               towerAddress={`${system.building.streetAddress}, ${system.building.city}, ${system.building.state}`}
               defaultDate={today}
-              ruleConfig={ruleConfig}
+              rulePeriods={previewPeriods}
               samplesAwaitingResults={samplesAwaitingResults}
               initialSampleEventId={initialSampleEventId}
               initialEventType={allowedInitialEventType}

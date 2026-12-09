@@ -19,7 +19,10 @@ import {
   prepareProjectionRebuild,
 } from "@/lib/compliance-projection/lifecycle";
 import { reconcilePlannedVisits } from "@/lib/compliance-projection/planned-visits";
-import { createRuleConfigResolver } from "@/lib/compliance-projection/rules";
+import {
+  createRuleConfigResolver,
+  sharedRuleProfilesForReplay,
+} from "@/lib/compliance-projection/rules";
 import { finalizeProjectionStatus } from "@/lib/compliance-projection/status";
 
 export async function lockSystemCompliance(
@@ -54,16 +57,7 @@ export async function rebuildSystemComplianceProjections(
       },
       orderBy: [{ eventDate: "asc" }, { createdAt: "asc" }],
     }),
-    tx.ruleProfile.findMany({
-      where: {
-        organizationId: null,
-        jurisdictionMode: {
-          in: ["NYC_CHAPTER_8_2026_PLUS_NYS_PART_4", "NYS_PART_4_ONLY"],
-        },
-      },
-      include: { rules: true },
-      orderBy: { effectiveStartDate: "desc" },
-    }),
+    tx.ruleProfile.findMany(sharedRuleProfilesForReplay),
   ]);
   const verifiedRecordedSamples = recordedSamples.filter(
     (event) => !isUnverifiedLegacyEvent(event.details),

@@ -6,9 +6,9 @@ import { ClipboardPlus, X } from "lucide-react";
 import { EventRecorder } from "@/components/event-recorder";
 import type {
   RegulatoryEventType,
-  TowerRuleConfig,
   OpenSampleObligationForImpact,
 } from "@/lib/obligation-engine";
+import type { RulePreviewPeriod } from "@/lib/compliance-projection/rules";
 import { buttonClass } from "@/lib/button-variants";
 import type { ServiceResponsibility } from "@/lib/service-responsibility";
 import type { SampleChoice } from "@/lib/sample-choices";
@@ -34,7 +34,7 @@ export function EventRecorderDrawer({
   towerName,
   towerAddress,
   defaultDate,
-  ruleConfig,
+  rulePeriods,
   samplesAwaitingResults,
   initialSampleEventId,
   initialEventType,
@@ -51,7 +51,7 @@ export function EventRecorderDrawer({
   towerName: string;
   towerAddress: string;
   defaultDate: string;
-  ruleConfig: TowerRuleConfig;
+  rulePeriods: RulePreviewPeriod[];
   samplesAwaitingResults: SampleChoice[];
   initialSampleEventId?: string;
   initialEventType?: RegulatoryEventType;
@@ -224,7 +224,7 @@ export function EventRecorderDrawer({
                   key={initialSampleEventId ?? initialEventType ?? "default"}
                   systemId={systemId}
                   defaultDate={defaultDate}
-                  ruleConfig={ruleConfig}
+                  rulePeriods={rulePeriods}
                   samplesAwaitingResults={samplesAwaitingResults}
                   initialSampleEventId={initialSampleEventId}
                   initialEventType={initialEventType}
