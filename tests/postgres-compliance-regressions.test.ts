@@ -98,6 +98,53 @@ integration.sequential("PostgreSQL compliance regressions", () => {
     await db?.$disconnect();
   });
 
+  it("preserves pre-shutdown misses and closes later routine deadlines", async () => {
+    const { system, user } = await createTower({
+      label: "shutdown-replay",
+      profileId: "nyc-2026",
+      configuration: "NYC_AND_NYS",
+    });
+    const first = await recordSample(system.id, user.id, "2026-05-12");
+    const second = await recordSample(system.id, user.id, "2026-06-20");
+    const rebuild = () =>
+      db!.$transaction((tx) =>
+        rebuildSystemComplianceProjections(tx, system.id, "2026-07-25"),
+      );
+    const routineStatuses = async () => {
+      const rows = await db!.sampleObligation.findMany({
+        where: {
+          coolingTowerSystemId: system.id,
+          obligationType: "ROUTINE_OPERATING_SAMPLE",
+        },
+        select: { triggerEventId: true, status: true },
+      });
+      return Object.fromEntries(
+        rows.map((row) => [row.triggerEventId, row.status]),
+      );
+    };
+    await rebuild();
+    expect(await routineStatuses()).toMatchObject({
+      [first.id]: "MISSED",
+      [second.id]: "MISSED",
+    });
+
+    await db!.serviceEvent.create({
+      data: {
+        coolingTowerSystemId: system.id,
+        eventType: "SHUTDOWN",
+        eventDate: asUtc("2026-06-30"),
+        recordedById: user.id,
+      },
+    });
+    await rebuild();
+    const expected = { [first.id]: "MISSED", [second.id]: "SUPERSEDED" };
+    expect(await routineStatuses()).toMatchObject(expected);
+    await rebuild();
+    const rebuilt = await routineStatuses();
+    expect(rebuilt[first.id]).toBe("MISSED");
+    expect(rebuilt).not.toHaveProperty(second.id);
+  });
+
   it("isolates an explicitly assigned organization profile copy", async () => {
     const [towerA, towerB] = await Promise.all([
       createTower({

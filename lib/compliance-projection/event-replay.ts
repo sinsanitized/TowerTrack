@@ -76,7 +76,11 @@ export async function replayServiceEvents({
         where: {
           coolingTowerSystemId: system.id,
           obligationType: "ROUTINE_OPERATING_SAMPLE",
-          status: { in: ["PENDING", "SCHEDULED", "OVERDUE"] },
+          OR: [
+            { status: { in: ["PENDING", "SCHEDULED", "OVERDUE"] } },
+            // A previous rebuild may have marked a post-shutdown deadline missed.
+            { status: "MISSED", latestDueDate: { gte: stored.eventDate } },
+          ],
         },
         data: { status: "SUPERSEDED" },
       });
