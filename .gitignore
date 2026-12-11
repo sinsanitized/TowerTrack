@@ -25,6 +25,7 @@ recovery/*
 !recovery/.gitkeep
 secrets/*
 !secrets/.gitkeep
+/.aws/
 
 # Local operational import artifacts
 reports/
@@ -48,3 +49,8 @@ yarn-error.log*
 *.db-journal
 
 *.tsbuildinfo
+
+# Optional local agent tooling
+.agents/
+/.codex/
+skills-lock.json

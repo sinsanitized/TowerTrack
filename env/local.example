@@ -1,0 +1,9 @@
+# Local development only. Generate a unique value with openssl rand -hex 32.
+AUTH_SECRET=
+INITIAL_ADMIN_EMAIL=admin@towertrack.local
+INITIAL_ADMIN_PASSWORD=TowerTrackDemo123!
+INITIAL_ORGANIZATION_NAME=TowerTrack Demo
+DEMO_MODE=true
+
+# Host PostgreSQL for npm run dev. Docker Compose supplies its own database URL.
+DATABASE_URL="postgresql://towertrack:towertrack@127.0.0.1:5432/towertrack_dev?schema=public"

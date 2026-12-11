@@ -1,8 +1,6 @@
 # TowerTrack New York rule matrix
 
-Reviewed July 30, 2026. Dates in the engine are authoritative `YYYY-MM-DD`
-values. An “immediate” requirement is not converted into an invented multi-day
-deadline.
+Implementation trace originally reviewed July 30, 2026. Source citations identify the basis of the configured rules. Confirm the current rule text and applicability before using this matrix for a compliance decision. See [Regulatory references](../REGULATORY_REFERENCES.md).
 
 ## New York State outside NYC — 10 NYCRR Subpart 4-1
 

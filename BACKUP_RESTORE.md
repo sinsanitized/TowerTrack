@@ -85,12 +85,16 @@ production path.
    deletion and retention-policy changes.
 6. Configure `BACKUP_ALERT_WEBHOOK` or monitor the Compose health state with the
    infrastructure alerting system.
-7. Validate configuration before deployment:
+7. Export the deployment settings for the readiness script and run the static
+   check. Use a trusted operator-managed `.env` file with shell-compatible
+   assignments.
 
 ```bash
-./scripts/check-backup-readiness.sh production
-docker compose -f docker-compose.supabase.yml up --build -d
+(set -a; . ./.env; ./scripts/check-backup-readiness.sh production)
 ```
+
+Start the production stack using the HTTPS instructions in
+[Deployment](DEPLOYMENT.md).
 
 The three secret files must be readable only by the deployment operator:
 

@@ -1,13 +1,58 @@
 # Architecture
 
-TowerTrack uses Next.js App Router server components and server actions, TypeScript, Tailwind CSS, Prisma, and PostgreSQL. Supabase Postgres is the production database; the local Compose stack provides PostgreSQL for development only. Caddy is the reverse proxy. Signed HTTP-only cookies provide local authentication; role checks run on every server write. The local Compose stack owns the web, database, proxy, persistent uploads, and nightly backup services.
+## Request and data boundaries
 
-The compliance calculation layer is split by responsibility. `lib/rules.ts` owns shared constants and legacy plan helpers; `lib/obligation-engine.ts` is the canonical event-to-obligation calculator; `lib/rule-profile.ts` compiles versioned database rules; and `lib/obligation-projections.ts` persists rebuilt projections. These modules use date-only strings and have no UI dependency. Prisma stores versioned profiles/definitions, system assignments, visits with independent activities, requirements, corrections, and review items. `lib/queries.ts` projects those records into planning rows without collapsing multi-system buildings.
+Next.js App Router pages under `app/(app)` render the authenticated UI.
+`lib/auth.ts` validates signed HTTP-only sessions and resolves the active user
+in PostgreSQL. Server actions live under `app/actions` by domain, including
+towers, customers, users, rule profiles, service events, and cleaning jobs.
+Write paths enforce roles and organization scope on the server. Audited
+compliance mutations persist the change, audit entry, and projection rebuild in
+one transaction.
 
-Server mutations are organized by domain. `app/actions/users.ts` owns administrator-managed user accounts, `app/actions/customers.ts` owns customer onboarding and addresses, and `app/actions.ts` retains the tightly coupled tower, compliance-event, and rule-profile workflows. Every write must authorize the user, scope database access to the user's organization, write its audit record in the same transaction, and rebuild affected projections when compliance state changes. Further extraction should follow the same domain boundary without changing those invariants.
+Prisma owns the schema and migrations. Local Compose runs PostgreSQL 17 and
+Caddy. Production Compose connects to Supabase Postgres and runs a separate
+backup service for database dumps and the persistent uploads volume. See
+[Deployment](DEPLOYMENT.md) and [Backup and restore](BACKUP_RESTORE.md).
 
-The product is completion-date driven: recorded service events fulfill requirements and rebuild compliance projections. Legacy scheduling mutations have been removed; the remaining visit records are historical/read-only compatibility data, not a second compliance clock.
+## How a date gets calculated
 
-The initial migration in `prisma/migrations` is the canonical database schema. Container startup runs `prisma migrate deploy`. A database created by an earlier TowerTrack build is baselined once, without dropping or recreating its tables, before migrations run. Empty local databases receive fictional sample data; empty production databases receive only the configured initial organization and administrator.
+1. An action records a service event with its tower, date, actor, and any
+   linked evidence. Corrections preserve the original record.
+2. `lib/obligation-projections.ts` takes a transaction-scoped per-tower lock,
+   resolves effective profile assignments and shared rules, and rebuilds the
+   affected projection from the active event history.
+3. `lib/obligation-engine.ts` calculates obligations and timing.
+   `lib/compliance-projection/` handles event replay, lifecycle updates,
+   planned visits, and persisted status. `lib/rule-profile.ts` compiles the
+   versioned rule data.
+4. `lib/queries.ts` reads projected obligations for Today, tower views, and
+   the Deadline register. `lib/deadline-view.ts` formats the register rows.
 
-Prisma is the only database access layer in the app. It connects directly to PostgreSQL with `DATABASE_URL`; no SQLite database or local production-data file exists.
+Calendar-based compliance values use date-only inputs and UTC storage.
+Company working-day calculations live in
+`lib/rule-definitions/company-work-calendar.ts`. Keep scheduling targets and
+legal deadline dates distinct when adding a workflow.
+
+## Cleaning jobs
+
+Calendar uses visit and activity records for cleaning jobs. Completing a
+planned job records actual event dates for the selected towers. Planned
+activity alone has no effect on the compliance clock. Cleaning and sampling
+use independent activities and completion evidence.
+
+## Where to change behavior
+
+| Change                                      | Start here                                                   |
+| ------------------------------------------- | ------------------------------------------------------------ |
+| Versioned requirements and company calendar | `lib/rule-definitions/`, `lib/rule-profile.ts`               |
+| Deadline generation or qualification        | `lib/obligation-engine.ts`, `lib/compliance-projection/`     |
+| Service-event permissions and mutations     | `app/actions/service-events.ts`                              |
+| Display and work queues                     | `lib/queries.ts`, `lib/deadline-view.ts`, `app/(app)/`       |
+| Legacy workbook review and import           | `lib/legacy-import/`, [import guide](LEGACY_EXCEL_IMPORT.md) |
+
+Use the existing tests for date-only semantics, effective profiles, reporting,
+and concurrent event writes when changing the relevant code. The
+[synthetic benchmark](scripts/benchmark-compliance.ts) measures query and replay
+performance against a migrated and seeded disposable `towertrack_perf_test`
+database.

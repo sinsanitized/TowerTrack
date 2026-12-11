@@ -9,3 +9,12 @@ test-results
 coverage
 *.log
 .DS_Store
+.env.*
+secrets/
+recovery/
+reports/
+scripts/*.xlsx
+.agents/
+.aws/
+.codex/
+skills-lock.json

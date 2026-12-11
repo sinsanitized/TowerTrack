@@ -1,37 +1,57 @@
 # Deployment
 
-## Local Docker development
+Use [the local setup](README.md#start-locally-with-docker) for demos. The
+production stack uses Supabase Postgres, a persistent uploads volume, Caddy,
+and a separate backup service.
 
-Copy `.env.docker.example` to `.env` if you want to override the demo defaults, add `127.0.0.1 towertrack.local` to the hosts file, then run:
+## Configure production
 
-```bash
-docker compose up --build
-docker compose logs -f
-docker compose down
-```
+1. Copy `.env.example` to `.env`. Replace the example values with a dedicated
+   database login, a unique admin password of at least 12 characters, and a
+   random `AUTH_SECRET` of at least 32 characters. Follow the
+   [Supabase connection guide](SUPABASE.md).
+2. Point a DNS name at the deployment host and allow inbound TCP 80 and 443.
+   In the checkout used for deployment, replace the site addresses in
+   `Caddyfile` with that DNS name (for example, `towers.example.org`). Keep
+   the existing reverse proxy and response headers. Caddy uses this name to
+   obtain a certificate and redirect HTTP to HTTPS.
+3. Create a deployment-local `compose.tls.yml` with the following content.
+   The base file publishes port 80. The override adds port 443.
 
-The local database is only reachable inside the Compose network. PostgreSQL and uploads use persistent volumes. Caddy exposes only HTTP port 80. For a LAN deployment, configure internal DNS for `towertrack.local`, use a trusted internal TLS certificate, and change all default credentials.
+   ```yaml
+   services:
+     caddy:
+       ports:
+         - "443:443"
+   ```
 
-Apply checked-in migrations: `docker compose exec web npm run db:migrate`. The container automatically seeds only a confirmed-empty local database. Direct destructive reseeding is refused unless the database name contains a standalone `test`/`e2e` marker or the operator explicitly sets `ALLOW_DESTRUCTIVE_SEED=true`. Create admin: `docker compose exec web npm run admin:create -- person@example.com 'strong-password' 'Name'`. Reset password: `docker compose exec web npm run admin:reset-password -- person@example.com 'new-password'`.
+4. Configure the independent encrypted repository, secret files, and Supabase
+   point-in-time recovery. Run the production backup readiness check and complete
+   an isolated restore drill before accepting live records. See
+   [Backup and restore](BACKUP_RESTORE.md#production-setup).
+5. Validate and start the stack:
 
-Update with `git pull`, then `docker compose up --build -d`. Review schema changes and take a backup first.
+   ```bash
+   docker compose -f docker-compose.supabase.yml -f compose.tls.yml config --quiet
+   docker compose -f docker-compose.supabase.yml -f compose.tls.yml up --build -d
+   docker compose -f docker-compose.supabase.yml -f compose.tls.yml ps
+   curl --fail https://towers.example.org/api/health
+   ```
 
-## Production with Supabase Postgres
+   Use your deployment hostname for the health check and browser sign-in.
+   The production session cookie requires HTTPS. The health endpoint checks
+   database connectivity. Check the backup service separately using the backup
+   guide and review its most recent successful backup.
 
-1. Create a Supabase project and a dedicated Prisma database user.
-2. Copy `.env.example` to `.env` and replace every placeholder. Set `DATABASE_URL` to the Supavisor Session pooler URL on port `5432`, with `sslmode=require`.
-3. Keep `SEED_ON_EMPTY=false` and `DEMO_MODE=false`. Use a unique initial admin password and at least 32 random characters for `AUTH_SECRET`.
-4. Validate the Compose configuration without printing resolved secrets:
-   `docker compose -f docker-compose.supabase.yml config --quiet`.
-5. Configure the independent encrypted backup repository and enable Supabase
-   PITR as described in [BACKUP_RESTORE.md](BACKUP_RESTORE.md). Run
-   `./scripts/check-backup-readiness.sh production` and complete an isolated
-   restore drill before launch.
-6. Start the web, proxy, and backup services: `docker compose -f docker-compose.supabase.yml up --build -d`.
-7. Confirm application and backup health with
-   `docker compose -f docker-compose.supabase.yml ps`, inspect both service
-   logs, and call `curl http://towertrack.local/api/health`.
+The web container applies checked-in Prisma migrations on startup. An empty
+production database receives the configured organization and administrator.
+The production Compose file disables demo seeding and the entrypoint rejects
+test mode. Keep the deployment checkout's TLS configuration available for
+redeploys and recovery.
 
-On first startup, the web container applies checked-in migrations and creates only the configured organization and administrator. Later startups preserve existing data and apply only pending migrations. Production uses Supabase as the database and a separate backup container for verified logical dumps, encrypted upload snapshots, and off-site retention.
+## Operate the stack
 
-See [SUPABASE.md](SUPABASE.md) before connecting a production project.
+Review pending migrations and take a verified backup before upgrading. Run the
+same two-file Compose command after updating the checkout. Check web and backup
+logs and confirm sign-in over HTTPS. Use the
+[restore procedure](BACKUP_RESTORE.md) if recovery is needed.
