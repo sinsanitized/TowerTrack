@@ -1,5 +1,18 @@
 import { expect, test } from "@playwright/test";
 
+test("private import and export require a signed-in user", async ({
+  request,
+}) => {
+  const options = { maxRedirects: 0 };
+  for (const response of [
+    await request.get("/api/export/planning", options),
+    await request.post("/api/import/legacy-excel/confirm", options),
+  ]) {
+    expect(response.status()).toBe(307);
+    expect(response.headers().location).toMatch(/\/login$/);
+  }
+});
+
 test("administrator manages user access and roles", async ({ page }) => {
   await page.goto("/login");
   await page
