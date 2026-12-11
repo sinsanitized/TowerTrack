@@ -252,6 +252,7 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
     "Qualified-person commissioning inspection",
   );
   await page.getByRole("link", { name: "Work to do", exact: true }).click();
+  await expect(page).toHaveURL(/\?view=obligations$/);
   await expect(
     page.locator('time[datetime="2026-09-27"]:visible').first(),
   ).toBeVisible();
