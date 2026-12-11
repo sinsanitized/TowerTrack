@@ -6,12 +6,25 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireRole } from "@/lib/auth";
 import { addDays, asUtc, dateOnly, todayInTimeZone } from "@/lib/date";
-import { rebuildSystemComplianceProjections } from "@/lib/obligation-projections";
+import {
+  lockSystemCompliance,
+  rebuildSystemComplianceProjections,
+} from "@/lib/obligation-projections";
+import type { ProjectionTransaction } from "@/lib/compliance-projection/context";
 import {
   ruleSetVersion,
   sourceAuthorities,
   supportedRequirementTypes,
 } from "@/lib/rule-profile";
+
+async function lockAffectedTowers(
+  tx: ProjectionTransaction,
+  systems: readonly { id: string }[],
+) {
+  for (const id of systems.map((system) => system.id).sort()) {
+    await lockSystemCompliance(tx, id);
+  }
+}
 
 export async function createCustomRuleProfileAction(formData: FormData) {
   const user = await requireRole([UserRole.ADMIN]);
@@ -106,6 +119,7 @@ export async function cloneSharedRuleProfileAction(formData: FormData) {
   });
   const clonedProfileId = `org-${user.organizationId}-${crypto.randomUUID()}`;
   await db.$transaction(async (tx) => {
+    await lockAffectedTowers(tx, source.systems);
     await tx.ruleProfile.create({
       data: {
         id: clonedProfileId,
@@ -272,6 +286,7 @@ export async function updateRuleProfileAction(formData: FormData) {
     );
   const routineRule = existing.rules[0] ?? null;
   await db.$transaction(async (tx) => {
+    await lockAffectedTowers(tx, existing.systems);
     await tx.ruleProfile.update({
       where: { id: existing.id },
       data: {
@@ -447,6 +462,7 @@ export async function updateRuleDefinitionAction(formData: FormData) {
     );
   let savedRuleId = existing.id;
   await db.$transaction(async (tx) => {
+    await lockAffectedTowers(tx, existing.ruleProfile.systems);
     if (createCustomVersion) {
       const effectiveDate = parsed.effectiveDate as string;
       const nextProfileId = `${existing.ruleProfile.id}-v-${effectiveDate}-${crypto.randomUUID().slice(0, 8)}`;
@@ -718,6 +734,7 @@ export async function createRuleDefinitionAction(formData: FormData) {
   };
 
   await db.$transaction(async (tx) => {
+    await lockAffectedTowers(tx, profile.systems);
     await tx.ruleDefinition.create({
       data: { id: ruleId, ...newValue },
     });

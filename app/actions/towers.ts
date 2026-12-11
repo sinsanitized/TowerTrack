@@ -7,7 +7,10 @@ import { z } from "zod";
 import { requireRole } from "@/lib/auth";
 import { addDays, asUtc, dateOnly, todayInTimeZone } from "@/lib/date";
 import { db } from "@/lib/db";
-import { rebuildSystemComplianceProjections } from "@/lib/obligation-projections";
+import {
+  lockSystemCompliance,
+  rebuildSystemComplianceProjections,
+} from "@/lib/obligation-projections";
 import { DEFAULT_ROUTINE_SAMPLE_TARGET_WINDOW } from "@/lib/rules";
 import { serviceResponsibilityValues } from "@/lib/service-responsibility";
 import {
@@ -357,20 +360,7 @@ export async function changeTowerRuleConfigurationAction(formData: FormData) {
       impactConfirmed: z.literal("yes"),
     })
     .parse(Object.fromEntries(formData));
-  const [system, profile, jurisdiction] = await Promise.all([
-    db.coolingTowerSystem.findFirstOrThrow({
-      where: {
-        id: parsed.systemId,
-        building: { customer: { organizationId: user.organizationId } },
-      },
-      include: {
-        ruleAssignments: {
-          where: { effectiveEndDate: null },
-          orderBy: { effectiveStartDate: "desc" },
-          take: 1,
-        },
-      },
-    }),
+  const [profile, jurisdiction] = await Promise.all([
     db.ruleProfile.findFirstOrThrow({
       where: {
         id: parsed.ruleProfileId,
@@ -431,15 +421,29 @@ export async function changeTowerRuleConfigurationAction(formData: FormData) {
         "NYC + NYS cannot be assigned because no effective New York State base profile is available.",
       );
   }
-  const current = system.ruleAssignments[0];
-  if (current && parsed.effectiveDate <= dateOnly(current.effectiveStartDate))
-    throw new Error(
-      "The new effective date must be after the current assignment start date.",
-    );
   const customNeedsReview =
     parsed.ruleConfiguration === "CUSTOM" &&
     !profile.rules.some((rule) => rule.enabled);
   await db.$transaction(async (tx) => {
+    await lockSystemCompliance(tx, parsed.systemId);
+    const system = await tx.coolingTowerSystem.findFirstOrThrow({
+      where: {
+        id: parsed.systemId,
+        building: { customer: { organizationId: user.organizationId } },
+      },
+      include: {
+        ruleAssignments: {
+          where: { effectiveEndDate: null },
+          orderBy: { effectiveStartDate: "desc" },
+          take: 1,
+        },
+      },
+    });
+    const current = system.ruleAssignments[0];
+    if (current && parsed.effectiveDate <= dateOnly(current.effectiveStartDate))
+      throw new Error(
+        "The new effective date must be after the current assignment start date.",
+      );
     if (current)
       await tx.towerRuleAssignment.update({
         where: { id: current.id },
@@ -514,8 +518,8 @@ export async function changeTowerRuleConfigurationAction(formData: FormData) {
   });
   revalidatePath("/");
   revalidatePath("/deadlines");
-  revalidatePath(`/systems/${system.id}`);
-  redirect(`/systems/${system.id}?view=settings&rulesChanged=1`);
+  revalidatePath(`/systems/${parsed.systemId}`);
+  redirect(`/systems/${parsed.systemId}?view=settings&rulesChanged=1`);
 }
 
 export async function updateMonthlyTargetWindowAction(formData: FormData) {
@@ -539,15 +543,16 @@ export async function updateMonthlyTargetWindowAction(formData: FormData) {
     });
   if (parsed.endDay < parsed.startDay)
     throw new Error("The target end day must be on or after the start day.");
-  const system = await db.coolingTowerSystem.findFirstOrThrow({
-    where: {
-      id: parsed.systemId,
-      active: true,
-      building: { customer: { organizationId: user.organizationId } },
-    },
-    select: { monthlyTargetStartDay: true, monthlyTargetEndDay: true },
-  });
   await db.$transaction(async (tx) => {
+    await lockSystemCompliance(tx, parsed.systemId);
+    const system = await tx.coolingTowerSystem.findFirstOrThrow({
+      where: {
+        id: parsed.systemId,
+        active: true,
+        building: { customer: { organizationId: user.organizationId } },
+      },
+      select: { monthlyTargetStartDay: true, monthlyTargetEndDay: true },
+    });
     await tx.coolingTowerSystem.update({
       where: { id: parsed.systemId },
       data: {
@@ -622,34 +627,39 @@ export async function updateSeasonalSettingsAction(formData: FormData) {
   ) {
     throw new Error("Season start and end dates must be valid calendar dates.");
   }
-  const existing = await db.coolingTowerSystem.findFirstOrThrow({
-    where: {
-      id: parsed.systemId,
-      building: { customer: { organizationId: user.organizationId } },
-    },
-    select: {
-      id: true,
-      seasonal: true,
-      operationPeriodType: true,
-      seasonStartMonth: true,
-      seasonStartDay: true,
-      seasonEndMonth: true,
-      seasonEndDay: true,
-      actualStartupDate: true,
-      actualShutdownDate: true,
-    },
-  });
-  const nextValue = {
-    seasonal,
-    operationPeriodType: seasonal ? "SEASONAL" : "YEAR_ROUND",
-    seasonStartMonth: seasonal
-      ? parsed.seasonStartMonth!
-      : existing.seasonStartMonth,
-    seasonStartDay: seasonal ? parsed.seasonStartDay! : existing.seasonStartDay,
-    seasonEndMonth: seasonal ? parsed.seasonEndMonth! : existing.seasonEndMonth,
-    seasonEndDay: seasonal ? parsed.seasonEndDay! : existing.seasonEndDay,
-  };
   await db.$transaction(async (tx) => {
+    await lockSystemCompliance(tx, parsed.systemId);
+    const existing = await tx.coolingTowerSystem.findFirstOrThrow({
+      where: {
+        id: parsed.systemId,
+        building: { customer: { organizationId: user.organizationId } },
+      },
+      select: {
+        id: true,
+        seasonal: true,
+        operationPeriodType: true,
+        seasonStartMonth: true,
+        seasonStartDay: true,
+        seasonEndMonth: true,
+        seasonEndDay: true,
+        actualStartupDate: true,
+        actualShutdownDate: true,
+      },
+    });
+    const nextValue = {
+      seasonal,
+      operationPeriodType: seasonal ? "SEASONAL" : "YEAR_ROUND",
+      seasonStartMonth: seasonal
+        ? parsed.seasonStartMonth!
+        : existing.seasonStartMonth,
+      seasonStartDay: seasonal
+        ? parsed.seasonStartDay!
+        : existing.seasonStartDay,
+      seasonEndMonth: seasonal
+        ? parsed.seasonEndMonth!
+        : existing.seasonEndMonth,
+      seasonEndDay: seasonal ? parsed.seasonEndDay! : existing.seasonEndDay,
+    };
     await tx.coolingTowerSystem.update({
       where: { id: parsed.systemId },
       data: nextValue,

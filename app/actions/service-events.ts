@@ -178,62 +178,66 @@ export async function recordServiceEventAction(formData: FormData) {
     throw new Error(
       "Routine bacteriological sampling is owner managed and may only be confirmed by an authorized office user.",
     );
-  const eventSystem = await db.coolingTowerSystem.findFirstOrThrow({
-    where: {
-      id: systemId,
-      building: { customer: { organizationId: user.organizationId } },
-    },
-    select: {
-      legionellaResponsibility: true,
-      bacteriologicalResponsibility: true,
-      legionellaVendorName: true,
-    },
-  });
-  if (
-    ([
-      "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
-      "LEGIONELLA_RESULT_RECEIVED",
-    ].includes(command.eventType) &&
-      eventSystem.legionellaResponsibility === "CUSTOMER") ||
-    (command.eventType === "BACTERIOLOGICAL_SAMPLE_COLLECTED" &&
-      eventSystem.bacteriologicalResponsibility === "CUSTOMER")
-  )
-    throw new Error("Customer-managed sampling is not recorded in TowerTrack.");
-  const isLegionellaEvent = [
-    "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
-    "LEGIONELLA_RESULT_RECEIVED",
-  ].includes(command.eventType);
-  if (
-    isLegionellaEvent &&
-    eventSystem.legionellaResponsibility === "NOT_TRACKED"
-  )
-    throw new Error("Legionella is not tracked in TowerTrack for this tower.");
-  if (
-    isLegionellaEvent &&
-    eventSystem.legionellaResponsibility !== "OUR_COMPANY" &&
-    user.role !== UserRole.ADMIN &&
-    user.role !== UserRole.OPERATIONS_MANAGER
-  )
-    throw new Error(
-      "External Legionella information may only be recorded by an authorized office user.",
-    );
-  const performedBy = command.details.performedByResponsibility;
-  if (
-    isLegionellaEvent &&
-    eventSystem.legionellaResponsibility !== "OUR_COMPANY"
-  ) {
-    if (performedBy !== eventSystem.legionellaResponsibility)
-      throw new Error(
-        "The person or company performing the work must match this tower's Legionella responsibility.",
-      );
-  } else if (performedBy !== "OUR_COMPANY") {
-    throw new Error(
-      "External attribution is only available for externally managed Legionella work.",
-    );
-  }
   const result = await db.$transaction(
     async (tx) => {
       await lockSystemCompliance(tx, systemId);
+      const eventSystem = await tx.coolingTowerSystem.findFirstOrThrow({
+        where: {
+          id: systemId,
+          building: { customer: { organizationId: user.organizationId } },
+        },
+        select: {
+          legionellaResponsibility: true,
+          bacteriologicalResponsibility: true,
+          legionellaVendorName: true,
+        },
+      });
+      if (
+        ([
+          "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
+          "LEGIONELLA_RESULT_RECEIVED",
+        ].includes(command.eventType) &&
+          eventSystem.legionellaResponsibility === "CUSTOMER") ||
+        (command.eventType === "BACTERIOLOGICAL_SAMPLE_COLLECTED" &&
+          eventSystem.bacteriologicalResponsibility === "CUSTOMER")
+      )
+        throw new Error(
+          "Customer-managed sampling is not recorded in TowerTrack.",
+        );
+      const isLegionellaEvent = [
+        "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
+        "LEGIONELLA_RESULT_RECEIVED",
+      ].includes(command.eventType);
+      if (
+        isLegionellaEvent &&
+        eventSystem.legionellaResponsibility === "NOT_TRACKED"
+      )
+        throw new Error(
+          "Legionella is not tracked in TowerTrack for this tower.",
+        );
+      if (
+        isLegionellaEvent &&
+        eventSystem.legionellaResponsibility !== "OUR_COMPANY" &&
+        user.role !== UserRole.ADMIN &&
+        user.role !== UserRole.OPERATIONS_MANAGER
+      )
+        throw new Error(
+          "External Legionella information may only be recorded by an authorized office user.",
+        );
+      const performedBy = command.details.performedByResponsibility;
+      if (
+        isLegionellaEvent &&
+        eventSystem.legionellaResponsibility !== "OUR_COMPANY"
+      ) {
+        if (performedBy !== eventSystem.legionellaResponsibility)
+          throw new Error(
+            "The person or company performing the work must match this tower's Legionella responsibility.",
+          );
+      } else if (performedBy !== "OUR_COMPANY") {
+        throw new Error(
+          "External attribution is only available for externally managed Legionella work.",
+        );
+      }
       let persistedDetails = { ...command.details } as Record<string, unknown>;
       await assertNoCleaningHyperConflict(tx, {
         systemId,
@@ -462,24 +466,25 @@ export async function updateServiceResponsibilityAction(formData: FormData) {
     !parsed.legionellaVendorName
   )
     throw new Error("Enter the Legionella vendor name.");
-  const existing = await db.coolingTowerSystem.findFirstOrThrow({
-    where: {
-      id: parsed.systemId,
-      building: { customer: { organizationId: user.organizationId } },
-    },
-    select: {
-      legionellaResponsibility: true,
-      laboratoryResultResponsibility: true,
-      bacteriologicalResponsibility: true,
-      inspectionResponsibility: true,
-      cleaningResponsibility: true,
-      waterTreatmentResponsibility: true,
-      regulatoryReportingResponsibility: true,
-      certificationResponsibility: true,
-      legionellaVendorName: true,
-    },
-  });
   await db.$transaction(async (tx) => {
+    await lockSystemCompliance(tx, parsed.systemId);
+    const existing = await tx.coolingTowerSystem.findFirstOrThrow({
+      where: {
+        id: parsed.systemId,
+        building: { customer: { organizationId: user.organizationId } },
+      },
+      select: {
+        legionellaResponsibility: true,
+        laboratoryResultResponsibility: true,
+        bacteriologicalResponsibility: true,
+        inspectionResponsibility: true,
+        cleaningResponsibility: true,
+        waterTreatmentResponsibility: true,
+        regulatoryReportingResponsibility: true,
+        certificationResponsibility: true,
+        legionellaVendorName: true,
+      },
+    });
     await tx.coolingTowerSystem.update({
       where: { id: parsed.systemId },
       data: {
