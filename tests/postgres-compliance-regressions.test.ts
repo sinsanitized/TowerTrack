@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { asUtc, dateOnly } from "@/lib/date";
+import { db as integrationClient } from "@/lib/db";
+import { complianceDashboardRows } from "@/lib/queries";
 import {
   lockSystemCompliance,
   rebuildSystemComplianceProjections,
@@ -9,9 +11,12 @@ import {
 
 const databaseUrl = process.env.E2E_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
-const db = databaseUrl
-  ? new PrismaClient({ datasourceUrl: databaseUrl })
-  : null;
+vi.mock("@/lib/db", async () => {
+  const { PrismaClient } = await import("@prisma/client");
+  const datasourceUrl = process.env.E2E_DATABASE_URL;
+  return { db: datasourceUrl ? new PrismaClient({ datasourceUrl }) : null };
+});
+const db = databaseUrl ? integrationClient : null;
 
 async function createTower(input: {
   label: string;
@@ -96,6 +101,45 @@ async function recordSample(systemId: string, userId: string, date: string) {
 integration.sequential("PostgreSQL compliance regressions", () => {
   afterAll(async () => {
     await db?.$disconnect();
+  });
+
+  it("uses historical active samples and current-year maintenance on the dashboard", async () => {
+    const { organization, system, user } = await createTower({
+      label: "dashboard-event-history",
+      profileId: "nyc-2026",
+      configuration: "NYC_AND_NYS",
+    });
+    const sample = await recordSample(system.id, user.id, "2025-12-31");
+    await db!.serviceEvent.createMany({
+      data: (
+        [
+          ["CLEANING_COMPLETED", "2025-12-31"],
+          ["CLEANING_COMPLETED", "2026-01-01"],
+          ["CLEANING_COMPLETED", "2027-01-01"],
+          ["SUMMERTIME_HYPERHALOGENATION", "2026-07-13"],
+        ] as const
+      ).map(([eventType, date]) => ({
+        eventType,
+        coolingTowerSystemId: system.id,
+        recordedById: user.id,
+        eventDate: asUtc(date),
+      })),
+    });
+    const scope = { organizationId: organization.id, today: "2026-07-14" };
+    const [row] = await complianceDashboardRows(scope);
+    expect(row.complianceHealth.label).not.toBe("Baseline required");
+    expect(row.cleaning).toMatchObject({
+      completed: 1,
+      lastCompletedDate: "2026-01-01",
+    });
+    expect(row.summertimeHyperhalogenation.completedDate).toBe("2026-07-13");
+
+    await db!.serviceEvent.update({
+      where: { id: sample.id },
+      data: { status: "VOIDED" },
+    });
+    const [afterVoid] = await complianceDashboardRows(scope);
+    expect(afterVoid.complianceHealth.label).toBe("Baseline required");
   });
 
   it("keeps scheduled sample families separate across rebuilds", async () => {

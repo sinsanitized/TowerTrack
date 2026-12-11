@@ -48,19 +48,11 @@ export async function rebuildSystemComplianceProjections(
     (event) => !isUnverifiedLegacyEvent(event.details),
   );
 
-  const [recordedSamples, baseProfiles] = await Promise.all([
-    tx.serviceEvent.findMany({
-      where: {
-        coolingTowerSystemId: systemId,
-        eventType: "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
-        status: "ACTIVE",
-      },
-      orderBy: [{ eventDate: "asc" }, { createdAt: "asc" }],
-    }),
-    tx.ruleProfile.findMany(sharedRuleProfilesForReplay),
-  ]);
-  const verifiedRecordedSamples = recordedSamples.filter(
-    (event) => !isUnverifiedLegacyEvent(event.details),
+  const baseProfiles = await tx.ruleProfile.findMany(
+    sharedRuleProfilesForReplay,
+  );
+  const verifiedRecordedSamples = system.serviceEvents.filter(
+    (event) => event.eventType === "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
   );
   const previouslyMissedIds = await prepareProjectionRebuild(
     tx,

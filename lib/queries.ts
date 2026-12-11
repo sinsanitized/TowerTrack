@@ -1,6 +1,6 @@
 import { db } from "@/lib/db";
 import type { ObligationStatus } from "@prisma/client";
-import { dateOnly, diffDays, todayDateOnly } from "@/lib/date";
+import { asUtc, dateOnly, diffDays, todayDateOnly } from "@/lib/date";
 import { seasonLabel, seasonalStatus } from "@/lib/season";
 import { ruleProfileWarnings, type ProfileMode } from "@/lib/rules";
 import {
@@ -349,6 +349,7 @@ export async function complianceDashboardRows({
   systemIds,
   includeMissed = false,
 }: OperationalQueryScope) {
+  const currentYear = Number(today.slice(0, 4));
   const obligationStatuses: ObligationStatus[] = includeMissed
     ? ["PENDING", "SCHEDULED", "OVERDUE", "MISSED"]
     : ["PENDING", "SCHEDULED", "OVERDUE"];
@@ -362,7 +363,6 @@ export async function complianceDashboardRows({
     include: {
       building: { include: { customer: true } },
       ruleProfile: { include: { rules: true } },
-      complianceStatus: true,
       activities: {
         where: {
           activityType: "ROUTINE_CLEANING",
@@ -425,10 +425,12 @@ export async function complianceDashboardRows({
       serviceEvents: {
         where: {
           status: "ACTIVE",
+          eventDate: {
+            gte: asUtc(`${currentYear}-01-01`),
+            lt: asUtc(`${currentYear + 1}-01-01`),
+          },
           eventType: {
             in: [
-              "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
-              "STARTUP",
               "SUMMERTIME_HYPERHALOGENATION",
               "CLEANING_COMPLETED",
               "STARTUP_CLEANING_DISINFECTION",
@@ -436,7 +438,19 @@ export async function complianceDashboardRows({
             ],
           },
         },
-        orderBy: [{ eventDate: "desc" }, { createdAt: "desc" }],
+        select: { eventType: true, eventDate: true },
+      },
+      _count: {
+        select: {
+          serviceEvents: {
+            where: {
+              status: "ACTIVE",
+              eventType: {
+                in: ["ROUTINE_LEGIONELLA_SAMPLE_COLLECTED", "STARTUP"],
+              },
+            },
+          },
+        },
       },
     },
   });
@@ -558,7 +572,6 @@ export async function complianceDashboardRows({
     const profileJurisdiction = complianceJurisdictionForConfiguration(
       system.ruleConfiguration,
     );
-    const currentYear = Number(today.slice(0, 4));
     const summertimeDue =
       reports.find(
         (item) => item.type === "SUMMERTIME_HYPERHALOGENATION_DUE",
@@ -659,11 +672,7 @@ export async function complianceDashboardRows({
       complianceBaselineReview({
         isNyc,
         operatingStatus: system.operatingStatus,
-        hasSamplingAnchor: system.serviceEvents.some((event) =>
-          ["ROUTINE_LEGIONELLA_SAMPLE_COLLECTED", "STARTUP"].includes(
-            event.eventType,
-          ),
-        ),
+        hasSamplingAnchor: system._count.serviceEvents > 0,
       }) ??
       getComplianceStatus(openObligations, today);
     const canBundle = Boolean(
@@ -792,12 +801,6 @@ export async function complianceDashboardRows({
       complianceHealth,
       openCount: all.length,
       openObligations,
-      lastEvent: system.serviceEvents[0]
-        ? {
-            type: system.serviceEvents[0].eventType,
-            date: dateOnly(system.serviceEvents[0].eventDate),
-          }
-        : null,
     };
   });
   const urgency = {

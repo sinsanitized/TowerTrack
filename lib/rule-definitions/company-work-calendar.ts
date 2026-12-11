@@ -54,10 +54,18 @@ function holidaysForNominalYear(year: number) {
   ]);
 }
 
+const holidayCalendars = new Map<number, Map<string, string>>();
+
 export function companyHolidayName(value: string): string | null {
   const year = Number(value.slice(0, 4));
   for (const nominalYear of [year - 1, year, year + 1]) {
-    const name = holidaysForNominalYear(nominalYear).get(value);
+    let calendar = holidayCalendars.get(nominalYear);
+    if (!calendar) {
+      calendar = holidaysForNominalYear(nominalYear);
+      if (holidayCalendars.size >= 32) holidayCalendars.clear();
+      holidayCalendars.set(nominalYear, calendar);
+    }
+    const name = calendar.get(value);
     if (name) return name;
   }
   return null;
