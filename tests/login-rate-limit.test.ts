@@ -1,35 +1,41 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { PrismaClient } from "@prisma/client";
+import { afterAll, describe, expect, it } from "vitest";
 import {
   clearLoginFailures,
   loginAccountAttemptKey,
-  loginAttemptKey,
   loginBlocked,
   recordLoginFailure,
-  resetLoginRateLimitForTests,
 } from "@/lib/login-rate-limit";
 
-afterEach(resetLoginRateLimitForTests);
+it("normalizes the account key without retaining the email", () => {
+  const key = loginAccountAttemptKey(" Admin@Example.com ");
+  expect(key).toBe(loginAccountAttemptKey("admin@example.com"));
+  expect(key).toMatch(/^[a-f0-9]{64}$/);
+});
 
-describe("login rate limiting", () => {
-  it("blocks the fifth failed attempt for fifteen minutes", () => {
-    const key = loginAttemptKey("Admin@Example.com", "127.0.0.1");
-    for (let attempt = 1; attempt < 5; attempt += 1)
-      expect(recordLoginFailure(key, 1_000)).toBe(false);
-    expect(recordLoginFailure(key, 1_000)).toBe(true);
-    expect(loginBlocked(key, 1_000 + 14 * 60 * 1_000)).toBe(true);
-    expect(loginBlocked(key, 1_000 + 16 * 60 * 1_000)).toBe(false);
+const url = process.env.E2E_DATABASE_URL;
+describe.skipIf(!url)("PostgreSQL login rate limits", () => {
+  const a = url ? new PrismaClient({ datasourceUrl: url }) : undefined;
+  const b = url ? new PrismaClient({ datasourceUrl: url }) : undefined;
+  afterAll(async () => {
+    await Promise.all([a?.$disconnect(), b?.$disconnect()]);
   });
 
-  it("clears failures after a successful login", () => {
-    const key = loginAttemptKey("admin@example.com", "127.0.0.1");
-    recordLoginFailure(key, 1_000);
-    clearLoginFailures(key);
-    expect(loginBlocked(key, 1_000)).toBe(false);
-  });
-
-  it("normalizes account-wide keys so changing IP cannot evade a block", () => {
-    expect(loginAccountAttemptKey(" Admin@Example.com ")).toBe(
-      "admin@example.com|account",
+  it("shares the block across connections and expires or clears it", async () => {
+    const key = loginAccountAttemptKey(`${randomUUID()}@example.test`);
+    const now = new Date();
+    const failures = await Promise.all(
+      Array.from({ length: 5 }, (_, index) =>
+        recordLoginFailure(index % 2 ? a! : b!, key, now),
+      ),
     );
+    expect(failures.filter(Boolean)).toHaveLength(1);
+    expect(await loginBlocked(a!, key, now)).toBe(true);
+    expect(
+      await loginBlocked(b!, key, new Date(now.getTime() + 15 * 60_000)),
+    ).toBe(false);
+    await clearLoginFailures(b!, key);
+    expect(await loginBlocked(a!, key, now)).toBe(false);
   });
 });

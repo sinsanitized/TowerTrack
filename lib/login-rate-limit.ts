@@ -1,65 +1,53 @@
+import { createHash } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
+
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_FAILURES = 5;
-
-type Attempt = {
-  failures: number;
-  windowStartedAt: number;
-  blockedUntil: number;
-};
-const attempts = new Map<string, Attempt>();
-const MAX_TRACKED_ATTEMPTS = 10_000;
-
-function removeExpiredAttempts(now: number) {
-  for (const [key, attempt] of attempts) {
-    if (
-      attempt.blockedUntil <= now &&
-      now - attempt.windowStartedAt >= WINDOW_MS
-    )
-      attempts.delete(key);
-  }
-}
-
-function keepAttemptStoreBounded(now: number) {
-  if (attempts.size < MAX_TRACKED_ATTEMPTS) return;
-  removeExpiredAttempts(now);
-  if (attempts.size < MAX_TRACKED_ATTEMPTS) return;
-  const oldestKey = attempts.keys().next().value as string | undefined;
-  if (oldestKey) attempts.delete(oldestKey);
-}
-
-export function loginAttemptKey(email: string, ip: string) {
-  return `${email.trim().toLowerCase()}|${ip}`;
-}
+type LoginAttemptStore = Pick<PrismaClient, "loginAttempt" | "$queryRaw">;
 
 export function loginAccountAttemptKey(email: string) {
-  return `${email.trim().toLowerCase()}|account`;
+  return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
 }
 
-export function loginBlocked(key: string, now = Date.now()) {
-  const attempt = attempts.get(key);
-  if (!attempt) return false;
-  if (attempt.blockedUntil > now) return true;
-  if (now - attempt.windowStartedAt >= WINDOW_MS) attempts.delete(key);
-  return false;
+export async function loginBlocked(
+  store: LoginAttemptStore,
+  key: string,
+  now = new Date(),
+) {
+  return Boolean(
+    await store.loginAttempt.findFirst({
+      where: { key, failures: { gte: MAX_FAILURES }, expiresAt: { gt: now } },
+      select: { key: true },
+    }),
+  );
 }
 
-export function recordLoginFailure(key: string, now = Date.now()) {
-  keepAttemptStoreBounded(now);
-  const previous = attempts.get(key);
-  const attempt =
-    !previous || now - previous.windowStartedAt >= WINDOW_MS
-      ? { failures: 0, windowStartedAt: now, blockedUntil: 0 }
-      : previous;
-  attempt.failures += 1;
-  if (attempt.failures >= MAX_FAILURES) attempt.blockedUntil = now + WINDOW_MS;
-  attempts.set(key, attempt);
-  return attempt.blockedUntil > now;
+export async function recordLoginFailure(
+  store: LoginAttemptStore,
+  key: string,
+  now = new Date(),
+) {
+  const expiresAt = new Date(now.getTime() + WINDOW_MS);
+  await store.loginAttempt.deleteMany({ where: { expiresAt: { lte: now } } });
+  const [attempt] = await store.$queryRaw<{ failures: number }[]>`
+    INSERT INTO "LoginAttempt" ("key", "failures", "expiresAt")
+    VALUES (${key}, 1, ${expiresAt})
+    ON CONFLICT ("key") DO UPDATE SET
+      "failures" = CASE
+        WHEN "LoginAttempt"."expiresAt" <= ${now} THEN 1
+        ELSE LEAST("LoginAttempt"."failures" + 1, ${MAX_FAILURES})
+      END,
+      "expiresAt" = CASE WHEN "LoginAttempt"."expiresAt" <= ${now}
+        OR "LoginAttempt"."failures" = ${MAX_FAILURES - 1}
+        THEN ${expiresAt} ELSE "LoginAttempt"."expiresAt" END
+    RETURNING "failures"
+  `;
+  return attempt.failures >= MAX_FAILURES;
 }
 
-export function clearLoginFailures(key: string) {
-  attempts.delete(key);
-}
-
-export function resetLoginRateLimitForTests() {
-  attempts.clear();
+export async function clearLoginFailures(
+  store: LoginAttemptStore,
+  key: string,
+) {
+  await store.loginAttempt.deleteMany({ where: { key } });
 }

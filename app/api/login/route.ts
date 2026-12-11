@@ -5,7 +5,6 @@ import { z } from "zod";
 import {
   clearLoginFailures,
   loginAccountAttemptKey,
-  loginAttemptKey,
   loginBlocked,
   recordLoginFailure,
 } from "@/lib/login-rate-limit";
@@ -32,12 +31,8 @@ export async function POST(request: Request) {
     password: formData.get("password"),
   });
   if (!parsed.success) return relativeRedirect("/login?error=1");
-  const clientIp = request.headers.get("x-real-ip")?.trim() || "unknown";
-  const attemptKeys = [
-    loginAccountAttemptKey(parsed.data.email),
-    loginAttemptKey(parsed.data.email, clientIp),
-  ];
-  if (attemptKeys.some((key) => loginBlocked(key)))
+  const attemptKey = loginAccountAttemptKey(parsed.data.email);
+  if (await loginBlocked(db, attemptKey))
     return relativeRedirect("/login?error=rate-limited");
   const user = await db.user.findUnique({
     where: { email: parsed.data.email },
@@ -47,11 +42,11 @@ export async function POST(request: Request) {
     user?.passwordHash ?? DUMMY_PASSWORD_HASH,
   );
   if (!user || !user.active || !validPassword) {
-    const blocked = attemptKeys.some((key) => recordLoginFailure(key));
+    const blocked = await recordLoginFailure(db, attemptKey);
     if (blocked) return relativeRedirect("/login?error=rate-limited");
     return relativeRedirect("/login?error=1");
   }
-  attemptKeys.forEach(clearLoginFailures);
+  await clearLoginFailures(db, attemptKey);
   await createSession(user);
   return relativeRedirect("/");
 }

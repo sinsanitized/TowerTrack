@@ -678,6 +678,14 @@ model ComplianceStatus {
   updatedAt            DateTime           @updatedAt
 }
 
+model LoginAttempt {
+  key       String   @id
+  failures  Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
 model Visit {
   id                   String          @id @default(cuid())
   buildingId           String

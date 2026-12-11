@@ -57,7 +57,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e:prepare
       - run: npm run test:e2e
-      - run: npm test -- tests/postgres-compliance-regressions.test.ts
+      - run: npm test -- tests/postgres-compliance-regressions.test.ts tests/login-rate-limit.test.ts
 
   backup-recovery:
     runs-on: ubuntu-latest
