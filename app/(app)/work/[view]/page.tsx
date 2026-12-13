@@ -100,7 +100,7 @@ export default async function WorkViewPage({
         description={config.description}
         actions={
           <Link className="btn" href="/">
-            <ArrowLeft size={17} /> Back to Action Center
+            <ArrowLeft size={17} /> Back to Today
           </Link>
         }
       />

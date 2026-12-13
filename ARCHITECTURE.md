@@ -27,7 +27,7 @@ backup service for database dumps and the persistent uploads volume. See
    planned visits, and persisted status. `lib/rule-profile.ts` compiles the
    versioned rule data.
 4. `lib/queries.ts` reads projected obligations for Today, tower views, and
-   the Deadline register. `lib/deadline-view.ts` formats the register rows.
+   Deadlines. `lib/deadline-view.ts` formats the register rows.
 
 Calendar-based compliance values use date-only inputs and UTC storage.
 Company working-day calculations live in

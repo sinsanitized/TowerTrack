@@ -25,9 +25,7 @@ describe("Legionella result input", () => {
     const resultInput = within(container);
 
     expect(
-      resultInput.getByText(
-        "Choose the result shown on the laboratory report.",
-      ),
+      resultInput.getByText("Choose the result shown on the lab report."),
     ).toBeInTheDocument();
     expect(
       resultInput.queryByLabelText(/Result \(CFU\/mL\)/),

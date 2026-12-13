@@ -701,6 +701,11 @@ export async function correctServiceEventAction(formData: FormData) {
   revalidatePath("/");
   revalidatePath("/customers");
   revalidatePath(`/systems/${existing.coolingTowerSystemId}`);
+  const returnTo = safeReturnPath(formData.get("returnTo"));
+  if (returnTo?.split(/[?#]/)[0] === "/history")
+    redirect(
+      withWorkflowNotice(returnTo, "Record corrected. Deadlines were updated."),
+    );
   redirect(
     `/systems/${existing.coolingTowerSystemId}?view=history&correctedEvent=${replacement.id}`,
   );
@@ -789,6 +794,14 @@ export async function voidServiceEventAction(formData: FormData) {
   });
   revalidatePath("/");
   revalidatePath(`/systems/${existing.coolingTowerSystemId}`);
+  const returnTo = safeReturnPath(formData.get("returnTo"));
+  if (returnTo?.split(/[?#]/)[0] === "/history")
+    redirect(
+      withWorkflowNotice(
+        returnTo,
+        "Record marked invalid. Deadlines were updated.",
+      ),
+    );
   redirect(
     `/systems/${existing.coolingTowerSystemId}?view=history&voidedEvent=1`,
   );

@@ -8,7 +8,7 @@ recalculates deadlines from qualifying records.
 
 Start on **Today** for the work that needs attention. Open a tower, choose
 **Record completed work**, and enter the actual date from the source record.
-Review the save summary before confirming. Use **Deadline register** for a
+Review the save summary before confirming. Use **Deadlines** for a
 portfolio-wide list of due dates, **Calendar** to plan cleaning jobs, and
 **All records** to review saved work. Planned work does not reset a compliance
 clock.

@@ -20,7 +20,7 @@ test("tower settings derive effective-dated compliance rules from location", asy
   await page.getByRole("option").first().click();
   await page
     .getByLabel("Tower workspace")
-    .getByRole("link", { name: "Settings", exact: true })
+    .getByRole("link", { name: "Tower settings", exact: true })
     .click();
   await expect(
     page.getByText("4. Jurisdiction and compliance rules"),

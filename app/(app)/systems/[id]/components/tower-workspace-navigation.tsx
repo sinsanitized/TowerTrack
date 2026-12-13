@@ -14,7 +14,7 @@ const viewCopy: Record<
     description: "Everything still required for this tower.",
   },
   history: {
-    title: "Records",
+    title: "Tower records",
     description: "Completed work and its supporting history.",
   },
   information: {
@@ -22,7 +22,7 @@ const viewCopy: Record<
     description: "Facility, equipment, identifiers, and responsibilities.",
   },
   settings: {
-    title: "Settings",
+    title: "Tower settings",
     description: "Operating pattern, jurisdiction, and rule configuration.",
   },
 };
@@ -42,7 +42,7 @@ export function TowerWorkspaceNavigation({
     ["Tower records", "history"],
     ["Tower details", "information"],
     ...(canViewSettings
-      ? ([["Settings", "settings"]] as Array<[string, TowerDetailView]>)
+      ? ([["Tower settings", "settings"]] as Array<[string, TowerDetailView]>)
       : []),
   ];
 

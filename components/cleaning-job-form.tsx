@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkActionIcon } from "@/components/work-action-icon";
 import { useEffect, useMemo, useState } from "react";
 import {
   createCleaningJobAction,
@@ -20,12 +21,14 @@ type BuildingOption = {
 };
 
 export function CleaningJobForm({
+  returnTo,
   buildings,
   technicians,
   initialDate,
   initialBuildingId,
   initialTowerId,
 }: {
+  returnTo: string;
   buildings: BuildingOption[];
   technicians: { id: string; name: string }[];
   initialDate: string;
@@ -97,6 +100,7 @@ export function CleaningJobForm({
       onChangeCapture={markDirty}
       onSubmitCapture={clearDirty}
     >
+      <input type="hidden" name="returnTo" value={returnTo} />
       <input type="hidden" name="buildingId" value={buildingId} />
       <input type="hidden" name="scopeMode" value={scopeMode} />
       <section className="rounded-xl border border-slate-200 p-4">
@@ -231,7 +235,10 @@ export function CleaningJobForm({
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <label>
-            <span className="label">Chemical addition date</span>
+            <span className="label flex items-center gap-2">
+              <WorkActionIcon action="CHEMICAL_ADDITION" />
+              Chemical addition date
+            </span>
             <input
               className="input mt-2 w-full"
               type="date"
@@ -247,7 +254,10 @@ export function CleaningJobForm({
             />
           </label>
           <label>
-            <span className="label">Cleaning date</span>
+            <span className="label flex items-center gap-2">
+              <WorkActionIcon action="CLEANING_COMPLETED" />
+              Cleaning date
+            </span>
             <input
               className="input mt-2 w-full"
               type="date"
@@ -323,6 +333,7 @@ export function CleaningJobForm({
 }
 
 export function CleaningJobEditForm({
+  returnTo,
   jobId,
   initialAddDate,
   initialCleaningDate,
@@ -330,6 +341,7 @@ export function CleaningJobEditForm({
   initialNotes,
   technicians,
 }: {
+  returnTo: string;
   jobId: string;
   initialAddDate: string;
   initialCleaningDate: string;
@@ -353,6 +365,7 @@ export function CleaningJobEditForm({
       onChangeCapture={markDirty}
       onSubmitCapture={clearDirty}
     >
+      <input type="hidden" name="returnTo" value={returnTo} />
       <input type="hidden" name="jobId" value={jobId} />
       <input
         type="hidden"
@@ -362,7 +375,10 @@ export function CleaningJobEditForm({
       <h3 className="font-black">Edit schedule</h3>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label>
-          <span className="label">Chemical addition date</span>
+          <span className="label flex items-center gap-2">
+            <WorkActionIcon action="CHEMICAL_ADDITION" />
+            Chemical addition date
+          </span>
           <input
             className="input mt-1 w-full"
             type="date"
@@ -373,7 +389,10 @@ export function CleaningJobEditForm({
           />
         </label>
         <label>
-          <span className="label">Cleaning date</span>
+          <span className="label flex items-center gap-2">
+            <WorkActionIcon action="CLEANING_COMPLETED" />
+            Cleaning date
+          </span>
           <input
             className="input mt-1 w-full"
             type="date"

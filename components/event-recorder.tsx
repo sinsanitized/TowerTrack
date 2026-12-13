@@ -1,5 +1,6 @@
 "use client";
 
+import { workflowDestination } from "@/lib/workflow-context";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { recordServiceEventAction } from "@/app/actions/service-events";
@@ -26,6 +27,7 @@ import {
 } from "@/lib/service-responsibility";
 import type { EventEntryContext } from "@/components/event-recorder-drawer";
 import { isResampleObligation } from "@/lib/event-entry-intent";
+import { WorkActionIcon } from "@/components/work-action-icon";
 import { EventTypePicker } from "@/components/event-type-picker";
 
 const emergencyTypes = [
@@ -85,7 +87,17 @@ export function EventRecorder({
   const responseTimings = ruleConfig?.responseTimings;
   const [cfuPerMl, setCfuPerMl] = useState("");
   const [sampleEventId, setSampleEventId] = useState(
-    initialSampleEventId ?? samplesAwaitingResults[0]?.id ?? "",
+    initialSampleEventId ?? "",
+  );
+  const fixedSample = initialSampleEventId
+    ? samplesAwaitingResults.find(
+        (sample) => sample.id === initialSampleEventId,
+      )
+    : samplesAwaitingResults.length === 1
+      ? samplesAwaitingResults[0]
+      : undefined;
+  const selectedSample = samplesAwaitingResults.find(
+    (sample) => sample.id === sampleEventId,
   );
   const directedEntry = Boolean(
     initialSampleEventId || initialEventType || intentContext,
@@ -122,7 +134,7 @@ export function EventRecorder({
     eventType === "BACTERIOLOGICAL_SAMPLE_COLLECTED"
       ? "Sample collection date"
       : eventType === "LEGIONELLA_RESULT_RECEIVED"
-        ? "Laboratory result received date"
+        ? "Date you received the lab result"
         : eventType === "QUARTERLY_INSPECTION_COMPLETED"
           ? "Inspection completion date"
           : isCleaning
@@ -145,13 +157,7 @@ export function EventRecorder({
             : isRemediation || isHyper
               ? "Save treatment"
               : "Save completed work";
-  const returnLabel = returnTo?.startsWith("/samples")
-    ? "Sample results"
-    : returnTo?.startsWith("/deadlines")
-      ? "Deadline register"
-      : returnTo === "/" || returnTo?.startsWith("/?")
-        ? "Today"
-        : null;
+  const returnLabel = workflowDestination(returnTo);
   const primarySaveLabel =
     returnLabel === "Sample results" &&
     eventType === "LEGIONELLA_RESULT_RECEIVED"
@@ -223,7 +229,6 @@ export function EventRecorder({
       {!intentContext && !eventSelected && (
         <EventTypePicker
           ready={ready}
-          eventType={eventType}
           hasPendingResults={samplesAwaitingResults.length > 0}
           canConfirmOwnerManaged={canConfirmOwnerManaged}
           externalLegionella={externalLegionella}
@@ -251,15 +256,12 @@ export function EventRecorder({
         <form
           id="event-details"
           action={recordServiceEventAction}
-          className={`panel grid gap-3 p-4 sm:grid-cols-2 ${intentContext ? "" : "mt-4"}`}
+          className={`entry-form panel grid min-w-0 gap-x-4 gap-y-5 p-4 sm:grid-cols-2 ${intentContext ? "" : "mt-4"}`}
         >
           <div className="border-b border-slate-200 pb-4 sm:col-span-2">
-            <div className="label">
-              {intentContext
-                ? "Enter verified details"
-                : "Step 2 of 2 · Enter verified details"}
-            </div>
-            <h3 className="mt-1 text-xl font-black">
+            <div className="label">Enter the details</div>
+            <h3 className="mt-1 flex items-center gap-2 text-xl font-black">
+              <WorkActionIcon action={eventType} />
               {intentContext &&
               isResampleObligation(intentContext.obligationType)
                 ? "Record Legionella resample"
@@ -268,29 +270,87 @@ export function EventRecorder({
                   : `Record ${plainEnumLabel(eventType)}`}
             </h3>
             <p className="mt-1 text-sm text-slate-600">
-              Fields marked Required must be completed. TowerTrack will validate
-              the information and recalculate compliance automatically.
+              Complete the required fields, then review what will change before
+              saving.
             </p>
           </div>
           <input type="hidden" name="systemId" value={systemId} />
           {returnTo && <input type="hidden" name="returnTo" value={returnTo} />}
           <input type="hidden" name="eventType" value={eventType} />
+          {eventType === "LEGIONELLA_RESULT_RECEIVED" && (
+            <>
+              {fixedSample ? (
+                <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-blue-950 sm:col-span-2">
+                  <input
+                    type="hidden"
+                    name="sampleEventId"
+                    value={fixedSample.id}
+                  />
+                  <div className="label">Sample tested</div>
+                  <div className="mt-1 font-black">
+                    Collected {formatOperationalDate(fixedSample.date)}
+                  </div>
+                  {fixedSample.label && (
+                    <div className="mt-1 text-sm">{fixedSample.label}</div>
+                  )}
+                </div>
+              ) : (
+                <label className="min-w-0 sm:col-span-2">
+                  <span className="label">Sample tested · Required</span>
+                  <select
+                    className="field mt-1"
+                    name="sampleEventId"
+                    data-recorder-autofocus={directedEntry ? "true" : undefined}
+                    data-event-primary-field
+                    required
+                    value={sampleEventId}
+                    onChange={(event) => setSampleEventId(event.target.value)}
+                  >
+                    <option value="" disabled>
+                      Choose the sample on the report
+                    </option>
+                    {samplesAwaitingResults.map((sample) => (
+                      <option key={sample.id} value={sample.id}>
+                        Collected {formatOperationalDate(sample.date)}
+                        {sample.label ? ` · ${sample.label}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="mt-1 block text-sm text-slate-600">
+                    {selectedSample?.context ||
+                      "Match the collection date and details to the lab report."}
+                  </span>
+                </label>
+              )}
+            </>
+          )}
           <label className="sm:col-span-2 sm:max-w-sm">
-            <span className="label">1. {recordDateLabel} · Required</span>
+            <span className="label">{recordDateLabel} · Required</span>
             <input
-              className="field mt-1 border-2 border-emerald-700 bg-emerald-50 text-lg font-bold"
+              className="field mt-2 font-bold"
               name="eventDate"
               type="date"
-              data-recorder-autofocus={directedEntry ? "true" : undefined}
-              data-event-primary-field
+              data-recorder-autofocus={
+                directedEntry &&
+                (eventType !== "LEGIONELLA_RESULT_RECEIVED" || fixedSample)
+                  ? "true"
+                  : undefined
+              }
+              data-event-primary-field={
+                eventType !== "LEGIONELLA_RESULT_RECEIVED" ||
+                Boolean(fixedSample)
+                  ? true
+                  : undefined
+              }
               max={defaultDate}
               required
               value={eventDate}
               onChange={(event) => setEventDate(event.target.value)}
             />
             <span className="mt-1 block text-sm text-slate-600">
-              Use the date shown on the field record, laboratory report, or
-              signed service document—not today&apos;s entry date.
+              {eventType === "LEGIONELLA_RESULT_RECEIVED"
+                ? "Use the day you received the result from the lab. The collection date is shown above with the sample."
+                : "Use the date from the field record."}
             </span>
           </label>
           {intentContext && (
@@ -433,51 +493,6 @@ export function EventRecorder({
                 onChange={(event) => setCfuPerMl(event.target.value)}
               />
             </label>
-          )}
-          {eventType === "LEGIONELLA_RESULT_RECEIVED" && (
-            <>
-              {samplesAwaitingResults.length === 1 ? (
-                <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-blue-950">
-                  <input
-                    type="hidden"
-                    name="sampleEventId"
-                    value={samplesAwaitingResults[0].id}
-                  />
-                  <div className="label">Sample tested</div>
-                  <div className="mt-1 font-black">
-                    Collected{" "}
-                    {formatOperationalDate(samplesAwaitingResults[0].date)}
-                  </div>
-                  {samplesAwaitingResults[0].context && (
-                    <div className="mt-1 text-sm">
-                      {samplesAwaitingResults[0].context}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <label>
-                  <span className="label">Sample tested · Required</span>
-                  <select
-                    className="field mt-1"
-                    name="sampleEventId"
-                    required
-                    value={sampleEventId}
-                    onChange={(event) => setSampleEventId(event.target.value)}
-                  >
-                    {samplesAwaitingResults.map((sample) => (
-                      <option key={sample.id} value={sample.id}>
-                        Collected {formatOperationalDate(sample.date)}
-                        {sample.label ? ` · ${sample.label}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="mt-1 block text-sm text-slate-600">
-                    Match the collection date and field context to the
-                    laboratory report.
-                  </span>
-                </label>
-              )}
-            </>
           )}
           {eventType === "LEGIONELLA_RESULT_RECEIVED" && (
             <LegionellaResultInput value={cfuPerMl} onChange={setCfuPerMl} />
@@ -672,7 +687,7 @@ export function EventRecorder({
           )}
           {!isHyper && (
             <details className="rounded-lg border border-slate-200 p-3 sm:col-span-2">
-              <summary className="cursor-pointer text-sm font-black text-emerald-800">
+              <summary className="cursor-pointer text-base font-bold text-slate-900">
                 Add notes (optional)
               </summary>
               <label className="mt-3 block">
@@ -690,20 +705,20 @@ export function EventRecorder({
               className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm font-bold text-red-950 sm:col-span-2"
               role="alert"
             >
-              Preview unavailable: {preview.error}
+              {preview.error}
             </p>
           )}
-          <details className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-blue-950 sm:col-span-2">
+          <details className="rounded-lg border border-slate-200 bg-slate-50 p-3 sm:col-span-2">
             <summary className="cursor-pointer font-black" aria-live="polite">
               {preview.error
-                ? "Save impact — fix the issue above"
+                ? "Before saving — fix the issue above"
                 : !eventDate
-                  ? "Save impact — select a date"
+                  ? "Before saving — enter the date"
                   : isResult && cfuPerMl === ""
-                    ? "Save impact — enter the laboratory result"
+                    ? "Before saving — enter the laboratory result"
                     : projectedObligations.length
-                      ? `Save impact — creates ${projectedObligations.length} follow-up ${projectedObligations.length === 1 ? "requirement" : "requirements"}`
-                      : "Save impact — updates history and compliance dates"}
+                      ? `Before saving — adds ${projectedObligations.length} follow-up ${projectedObligations.length === 1 ? "requirement" : "requirements"}`
+                      : "Before saving — updates records and deadlines"}
             </summary>
             <div className="mt-3 border-t border-blue-200 pt-3">
               {preview.error ? (
@@ -804,10 +819,10 @@ export function EventRecorder({
               </details>
             </div>
           </details>
-          <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-col-reverse gap-2 border-t border-slate-300 bg-white p-3 shadow-[0_-8px_20px_rgba(15,23,42,0.08)] sm:col-span-2 sm:flex-row sm:items-center sm:justify-end">
+          <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-col gap-2 border-t border-slate-300 bg-white p-3 shadow-[0_-8px_20px_rgba(15,23,42,0.08)] sm:col-span-2 sm:flex-row sm:items-center sm:justify-end">
             {returnLabel && (
               <span className="mr-auto text-center text-sm font-bold text-slate-600 sm:text-left">
-                After saving: return to {returnLabel}
+                After saving, you’ll return to {returnLabel}.
               </span>
             )}
             {onCancel && (
@@ -819,7 +834,7 @@ export function EventRecorder({
                 type="button"
                 onClick={onCancel}
               >
-                Cancel
+                {returnLabel ? `Back to ${returnLabel}` : "Cancel"}
               </button>
             )}
             <SubmitButton

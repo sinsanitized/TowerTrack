@@ -13,9 +13,11 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("history records open from anywhere in the row", async ({ page }) => {
-  await page.goto("/history");
+  await page.goto("/history?page=2");
   const firstRow = page.getByTestId("history-record-row").first();
   await expect(firstRow).toBeVisible();
   await firstRow.click({ position: { x: 12, y: 12 } });
   await expect(page).toHaveURL(/\/systems\/.+\/events\/.+/);
+  await page.getByRole("link", { name: "Back to All records" }).click();
+  await expect(page).toHaveURL("/history?page=2");
 });

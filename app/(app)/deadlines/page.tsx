@@ -22,14 +22,6 @@ import {
 } from "@/lib/service-responsibility";
 import { withReturnPath } from "@/lib/workflow-context";
 
-function deadlineColor(status: string) {
-  if (status === "Overdue") return "RED" as const;
-  if (status === "Due this week") return "YELLOW" as const;
-  if (status === "Due next week") return "BLUE" as const;
-  if (status === "Review required") return "PURPLE" as const;
-  return "GREEN" as const;
-}
-
 export default async function DeadlinesPage({
   searchParams,
 }: {
@@ -98,12 +90,12 @@ export default async function DeadlinesPage({
   if (responsibility !== "OUR_COMPANY")
     query.set("responsibility", responsibility);
   if (search) query.set("q", search);
-  const returnTo = query.size ? `/deadlines?${query}` : "/deadlines";
   const pageHref = (nextPage: number) => {
     const next = new URLSearchParams(query);
     if (nextPage > 1) next.set("page", String(nextPage));
     return next.size ? `/deadlines?${next}` : "/deadlines";
   };
+  const returnTo = pageHref(page);
   const filtersActive =
     period !== "ALL" ||
     action !== "ALL" ||
@@ -115,7 +107,7 @@ export default async function DeadlinesPage({
     <>
       <PageHeader
         eyebrow="Portfolio deadlines"
-        title="Deadline register"
+        title="Deadlines"
         description="Address, tower, required work, and compliance deadline."
       />
       {workflowNotice && (
@@ -211,11 +203,16 @@ export default async function DeadlinesPage({
                     <span className="mt-1 flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600">
                       <StatusBadge
                         compact
-                        color={deadlineColor(row.status)}
+                        color={row.statusColor}
                         label={row.status}
                       />
                       <span>{row.workingDaysDisplay}</span>
                     </span>
+                    {(row.targetStartDate || row.targetEndDate) && (
+                      <span className="mt-1 block text-xs text-slate-700">
+                        Recommended: {row.targetWindowDisplay}
+                      </span>
+                    )}
                   </span>
                   <span>
                     <span className="label md:hidden">Action</span>
@@ -238,7 +235,7 @@ export default async function DeadlinesPage({
       {pageCount > 1 && (
         <nav
           className="mt-4 flex items-center justify-between gap-3"
-          aria-label="Deadline register pages"
+          aria-label="Deadlines pages"
         >
           {page > 1 ? (
             <Link className="btn" href={pageHref(page - 1)}>

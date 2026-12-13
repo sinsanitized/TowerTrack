@@ -45,6 +45,7 @@ export function EventRecorderDrawer({
   bacteriologicalResponsibility,
   legionellaVendorName,
   returnTo,
+  closeTo,
   intentContext,
 }: {
   systemId: string;
@@ -62,6 +63,7 @@ export function EventRecorderDrawer({
   bacteriologicalResponsibility: ServiceResponsibility | null;
   legionellaVendorName?: string | null;
   returnTo?: string;
+  closeTo?: string;
   intentContext?: EventEntryContext;
 }) {
   const router = useRouter();
@@ -87,8 +89,9 @@ export function EventRecorderDrawer({
     dirtyRef.current = false;
     setDirty(false);
     setOpen(false);
-    if (initialOpen) router.replace(returnTo ?? pathname, { scroll: false });
-  }, [initialOpen, pathname, returnTo, router]);
+    if (returnTo || initialOpen)
+      router.replace(returnTo ?? closeTo ?? pathname, { scroll: false });
+  }, [closeTo, initialOpen, pathname, returnTo, router]);
 
   useEffect(() => {
     if (window.location.hash === "#record-event") setOpen(true);
@@ -193,9 +196,13 @@ export function EventRecorderDrawer({
                     : "Record completed work"}
                 </h2>
                 <p className="mt-1 max-w-xl text-sm text-slate-600">
-                  {intentContext
-                    ? "Review the deadline below, then enter the date the work actually happened."
-                    : "Start with “What happened?” below. The cooling tower is already selected."}
+                  {initialSampleEventId
+                    ? "Check the sample against the lab report, then enter the date you received the result."
+                    : initialEventType === "LEGIONELLA_RESULT_RECEIVED"
+                      ? "Match the sample to the lab report first."
+                      : initialEventType || intentContext
+                        ? "Enter the date the work actually happened."
+                        : "Start with “What happened?” below. The cooling tower is already selected."}
                 </p>
                 <p className="mt-2 text-sm font-black text-slate-900">
                   {towerName}
@@ -206,16 +213,12 @@ export function EventRecorderDrawer({
               </div>
               <button
                 ref={closeRef}
-                className={buttonClass(
-                  "secondary",
-                  "size-11 shrink-0 p-0 sm:w-auto sm:px-3",
-                )}
+                className={buttonClass("secondary", "min-h-12 shrink-0 px-3")}
                 type="button"
                 aria-label="Close event recorder"
                 onClick={requestClose}
               >
-                <X size={18} />{" "}
-                <span className="sr-only sm:not-sr-only">Close</span>
+                <X size={18} /> <span>Close</span>
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 sm:py-6">

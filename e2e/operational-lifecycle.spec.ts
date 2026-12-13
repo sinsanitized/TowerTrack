@@ -276,7 +276,7 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
     .click();
   await expect(
     page.getByRole("heading", {
-      name: "The information is wrong—replace it with corrected information",
+      name: "Enter the corrected details",
     }),
   ).toBeVisible();
   await page.getByLabel(/date.*Required/).fill("2026-06-28");
@@ -301,6 +301,7 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
     .getByRole("link", { name: /View or edit event/ })
     .first()
     .click();
+  await page.getByText("Mark this record invalid", { exact: true }).click();
   await page
     .getByLabel("Reason this record is invalid · Required")
     .fill("Treatment was recorded against the wrong cooling tower");
@@ -321,7 +322,9 @@ test("new NYC tower completes an auditable lifecycle and one sample closes overl
     .getByRole("link", { name: "Record lab result" })
     .click();
   await saveRecorder(page, async (form) => {
-    await form.getByLabel(/date.*Required/).fill("2026-07-08");
+    await form
+      .getByLabel("Date you received the lab result · Required")
+      .fill("2026-07-08");
     await form
       .getByLabel("Notes")
       .fill("Final ELAP report reviewed by the qualified person");
@@ -477,7 +480,7 @@ test("a seasonal tower preserves its history but stops the routine clock after s
   await createNycTower(page, name);
   await page
     .getByLabel("Tower workspace")
-    .getByRole("link", { name: "Settings", exact: true })
+    .getByRole("link", { name: "Tower settings", exact: true })
     .click();
   const seasonalForm = page.locator("form").filter({
     has: page.getByRole("button", { name: "Save operating schedule" }),

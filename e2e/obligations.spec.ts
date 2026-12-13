@@ -8,7 +8,7 @@ async function confirmRecorder(recorder: Locator) {
 }
 
 async function openCompliancePreview(recorder: Locator) {
-  const summary = recorder.getByText(/^Save impact —/);
+  const summary = recorder.getByText(/^Before saving —/);
   await summary.click();
   const preview = summary.locator("..");
   await preview
@@ -176,7 +176,7 @@ test("correction and reversion replay a post-disinfection sample window", async 
     .click();
   await expect(
     page.getByRole("heading", {
-      name: "The information is wrong—replace it with corrected information",
+      name: "Enter the corrected details",
     }),
   ).toBeVisible();
   await page.getByLabel(/date.*Required/).fill("2026-04-01");
@@ -244,6 +244,7 @@ test("correction and reversion replay a post-disinfection sample window", async 
     .getByRole("link", { name: /View or edit event/ })
     .first()
     .click();
+  await page.getByText("Mark this record invalid", { exact: true }).click();
   await page
     .getByLabel("Reason this record is invalid · Required")
     .fill("Completion record reverted for workflow verification");
@@ -268,6 +269,7 @@ test("correction and reversion replay a post-disinfection sample window", async 
     .getByRole("link", { name: /View or edit event/ })
     .first()
     .click();
+  await page.getByText("Mark this record invalid", { exact: true }).click();
   await page
     .getByLabel("Reason this record is invalid · Required")
     .fill("Triggering treatment record was entered for the wrong tower");
@@ -385,7 +387,9 @@ test("Level 4 date-only result creates review reminders and a retest chain", asy
   await page.getByRole("button", { name: "Record completed work" }).click();
   await page.getByRole("button", { name: "Laboratory result" }).click();
   recorder = page.locator("#record-event");
-  await recorder.getByLabel(/date.*Required/).fill("2026-07-13");
+  await recorder
+    .getByLabel("Date you received the lab result · Required")
+    .fill("2026-07-13");
   await recorder.getByLabel("Detected", { exact: true }).click();
   await recorder.getByLabel("Result (CFU/mL)").fill("1250");
   await recorder.getByText("Add notes (optional)", { exact: true }).click();

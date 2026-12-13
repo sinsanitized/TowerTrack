@@ -1,3 +1,4 @@
+import { safeReturnPath, workflowDestination } from "@/lib/workflow-context";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
@@ -60,12 +61,8 @@ export default async function SystemPage({
   const { id } = await params;
   const query = await searchParams;
   const entryIntent = parseEventEntryIntent(id, query);
-  const returnTo =
-    typeof query.returnTo === "string" &&
-    query.returnTo.startsWith("/") &&
-    !query.returnTo.startsWith("//")
-      ? query.returnTo
-      : undefined;
+  const returnTo = safeReturnPath(query.returnTo) ?? undefined;
+  const returnLabel = workflowDestination(returnTo);
   const focusedReportingId =
     typeof query.report === "string" ? query.report : undefined;
   const user = await requireUser();
@@ -578,10 +575,17 @@ export default async function SystemPage({
                 ? "Compliance record corrected. The original remains in the audit history and requirements were recalculated."
                 : query.voidedEvent === "1"
                   ? "Compliance record marked invalid. It remains in the audit history and dependent requirements were recalculated."
-                  : null;
+                  : typeof query.workflowNotice === "string"
+                    ? query.workflowNotice
+                    : null;
   const updateNoticeIsWarning = query.voidedEvent === "1";
   return (
     <>
+      {returnTo && returnLabel && (
+        <Link className="btn mb-4" href={returnTo}>
+          Back to {returnLabel}
+        </Link>
+      )}
       <PageHeader
         eyebrow={system.building.customer.name}
         title={towerTitle}
@@ -627,6 +631,7 @@ export default async function SystemPage({
               }
               legionellaVendorName={system.legionellaVendorName}
               returnTo={returnTo}
+              closeTo={`/systems/${id}?view=${view}`}
               intentContext={
                 selectedObligation
                   ? {

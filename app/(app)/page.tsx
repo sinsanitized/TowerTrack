@@ -1,3 +1,4 @@
+import { WorkActionIcon } from "@/components/work-action-icon";
 import Link from "next/link";
 import { AlertTriangle, CalendarCheck, CheckCircle2 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
@@ -65,23 +66,23 @@ function ActionRow({
           "/",
         )
       : withReturnPath(completionHrefForObligation(row.id, obligation), "/");
-  const primaryLabel =
+  const [primaryLabel, primaryIcon] =
     responsibility == null
-      ? "Assign responsibility"
+      ? ["Assign responsibility", ""]
       : obligation.category === "REPORTING_ACTION" &&
           !obligation.type.includes("CORRECTIVE_ACTION") &&
           obligation.type !== "LEVEL_4_FULL_REMEDIATION" &&
           obligation.type !== "BIOLOGICAL_INDICATOR_RESIDUAL_MONITORING"
-        ? "Record submission"
+        ? ["Record submission", "REPORT_SUBMITTED"]
         : obligation.category === "SAMPLE"
           ? isResampleObligation(obligation.type)
-            ? "Record resample"
-            : "Record sample"
+            ? ["Record resample", "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED"]
+            : ["Record sample", "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED"]
           : obligation.category === "INSPECTION"
-            ? "Record inspection"
+            ? ["Record inspection", "QUARTERLY_INSPECTION_COMPLETED"]
             : obligation.type.includes("CLEANING")
-              ? "Record cleaning"
-              : "Record completion";
+              ? ["Record cleaning", "CLEANING_COMPLETED"]
+              : ["Record completion", ""];
   return (
     <ClickableRow
       as="article"
@@ -146,7 +147,9 @@ function ActionRow({
             empty={obligation.priority === "EMERGENCY" ? "Immediate" : "Open"}
           />
           {obligation.latest && (
-            <p className="mt-1 text-sm font-black text-emerald-900">
+            <p
+              className={`mt-1 text-sm font-black ${obligation.latest < today ? "text-red-800" : "text-slate-700"}`}
+            >
               {formatWorkingDaysLeft(obligation.latest, today)}
             </p>
           )}
@@ -168,6 +171,7 @@ function ActionRow({
           )}
           href={primaryHref}
         >
+          <WorkActionIcon action={primaryIcon} />
           {primaryLabel}
         </Link>
       </div>
@@ -284,7 +288,7 @@ export default async function ActionCenterPage({
       <PageHeader
         eyebrow="Daily work"
         title="Today"
-        description="Start with the first item. TowerTrack puts the most urgent work first."
+        description="Open the first task that needs attention. To record work for a specific tower, use Find a tower."
       />
       {workflowNotice && (
         <div
@@ -322,12 +326,11 @@ export default async function ActionCenterPage({
                 <AlertTriangle className="mt-0.5 shrink-0" size={20} />
                 <div>
                   <h3 className="font-black">
-                    Compliance failures requiring review · {issueCount}{" "}
-                    unresolved compliance{" "}
-                    {issueCount === 1 ? "issue" : "issues"}
+                    {issueCount} missed or overdue{" "}
+                    {issueCount === 1 ? "deadline" : "deadlines"} to review
                   </h3>
                   <p className="mt-1 text-sm">
-                    Review missed or overdue company responsibilities.
+                    Open the list to see which towers and tasks need review.
                   </p>
                 </div>
               </div>

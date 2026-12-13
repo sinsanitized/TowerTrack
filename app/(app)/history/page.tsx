@@ -5,12 +5,13 @@ import { ComplianceDate } from "@/components/compliance-date";
 import { StatusBadge } from "@/components/status-badge";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { withReturnPath } from "@/lib/workflow-context";
 import { plainEnumLabel } from "@/lib/labels";
 
 export default async function HistoryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string; workflowNotice?: string }>;
 }) {
   const user = await requireUser();
   const query = await searchParams;
@@ -26,6 +27,7 @@ export default async function HistoryPage({
   const page = Number.isFinite(requestedPage)
     ? Math.min(Math.max(requestedPage, 1), pageCount)
     : 1;
+  const returnTo = page > 1 ? `/history?page=${page}` : "/history";
   const events = await db.serviceEvent.findMany({
     where,
     orderBy: [{ eventDate: "desc" }, { createdAt: "desc" }],
@@ -39,9 +41,17 @@ export default async function HistoryPage({
     <>
       <PageHeader
         eyebrow="Audit trail"
-        title="Records"
+        title="All records"
         description="Completed work from every tower, newest first."
       />
+      {typeof query.workflowNotice === "string" && (
+        <p
+          className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 font-bold text-emerald-950"
+          role="status"
+        >
+          {query.workflowNotice}
+        </p>
+      )}
       <ol className="panel overflow-hidden">
         {events.map((event) => (
           <li
@@ -51,7 +61,10 @@ export default async function HistoryPage({
           >
             <Link
               className="group grid gap-4 p-5 transition hover:bg-emerald-50/40 focus-visible:bg-emerald-50/40 sm:grid-cols-[170px_1fr_auto] sm:items-center"
-              href={`/systems/${event.coolingTowerSystemId}/events/${event.id}`}
+              href={withReturnPath(
+                `/systems/${event.coolingTowerSystemId}/events/${event.id}`,
+                returnTo,
+              )}
             >
               <ComplianceDate value={event.eventDate} compact />
               <div className="identity-block">

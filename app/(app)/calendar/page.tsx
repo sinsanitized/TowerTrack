@@ -1,5 +1,16 @@
+import { WorkActionIcon } from "@/components/work-action-icon";
+import { StatusBadge } from "@/components/status-badge";
+import { visitStatusColor } from "@/lib/visit-status";
+import { withWorkflowParams } from "@/lib/workflow-context";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  MapPin,
+  Plus,
+  X,
+} from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { CleaningJobForm } from "@/components/cleaning-job-form";
 import { CalendarJobDetails } from "@/components/calendar-job-details";
@@ -29,8 +40,73 @@ function moveMonth(month: string, amount: number) {
   return dateOnly(value).slice(0, 7);
 }
 
-function visitPhaseLabel(phase: string) {
-  return phase === "ADD" ? "CHEMICAL ADDITION" : phase;
+function CalendarVisitCard({
+  visit,
+  href,
+  compact = false,
+}: {
+  visit: {
+    activity: string;
+    phase: "ADD" | "CLEAN" | "OTHER";
+    address: string;
+    building: string;
+    towers: string[];
+    status: Parameters<typeof visitStatusColor>[0];
+    scheduledDate: string;
+    calendarDate: string;
+    technician?: string;
+  };
+  href: string;
+  compact?: boolean;
+}) {
+  const activityStyle = {
+    ADD: { action: "CHEMICAL_ADDITION", color: "bg-violet-50 text-violet-950" },
+    CLEAN: { action: "CLEANING_COMPLETED", color: "bg-sky-50 text-sky-950" },
+    OTHER: { action: "", color: "bg-slate-50 text-slate-950" },
+  }[visit.phase];
+  return (
+    <Link
+      href={href}
+      className={`block min-w-0 rounded-lg border border-slate-200 bg-white hover:bg-sky-50 ${compact ? "p-2 text-xs" : "p-4 text-sm"}`}
+    >
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span
+          className={`inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 font-bold ${activityStyle.color}`}
+        >
+          <WorkActionIcon action={activityStyle.action} />
+          {visit.activity}
+        </span>
+        <StatusBadge
+          color={visitStatusColor(visit.status)}
+          label={plainEnumLabel(visit.status)}
+          compact={compact}
+        />
+      </div>
+      <p className="mt-1 flex items-start gap-1.5 rounded-md bg-slate-50 px-1.5 py-0.5 font-bold text-slate-950">
+        <MapPin aria-hidden="true" className="size-4 shrink-0" />
+        <span className="min-w-0 break-words">{visit.address}</span>
+      </p>
+      <p className="mt-1 flex items-start gap-1.5 rounded-md bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-950">
+        <Layers aria-hidden="true" className="size-4 shrink-0" />
+        <span className="min-w-0 break-words">
+          {visit.towers.length
+            ? `Towers: ${visit.towers.join(", ")}`
+            : "Building-wide visit"}
+        </span>
+      </p>
+      {visit.calendarDate !== visit.scheduledDate && (
+        <p className="mt-1 text-slate-700">
+          Originally planned: {formatDate(visit.scheduledDate)}
+        </p>
+      )}
+      {!compact && (
+        <p className="mt-1 text-slate-600">
+          {visit.building}
+          {visit.technician ? ` · ${visit.technician}` : ""}
+        </p>
+      )}
+    </Link>
+  );
 }
 
 export default async function CalendarPage({
@@ -53,6 +129,16 @@ export default async function CalendarPage({
   const technicianFilter =
     typeof params.technician === "string" ? params.technician : "";
   const typeFilter = typeof params.type === "string" ? params.type : "";
+  const calendarPath = withWorkflowParams("/calendar", {
+    month,
+    building: buildingFilter || null,
+    status: statusFilter || null,
+    technician: technicianFilter || null,
+    type: typeFilter || null,
+    day: typeof params.day === "string" ? params.day : null,
+  });
+  const calendarHref = (changes: Record<string, string | null>) =>
+    withWorkflowParams(calendarPath, changes);
   const [buildings, technicians, visits, selectedJob] = await Promise.all([
     db.building.findMany({
       where: {
@@ -79,15 +165,37 @@ export default async function CalendarPage({
     }),
     db.visit.findMany({
       where: {
-        scheduledDate: {
-          gte: asUtc(bounds.start),
-          lt: asUtc(bounds.endExclusive),
-        },
+        OR: [
+          {
+            scheduledDate: {
+              gte: asUtc(bounds.start),
+              lt: asUtc(bounds.endExclusive),
+            },
+          },
+          {
+            status: "COMPLETED",
+            performedDate: {
+              gte: asUtc(bounds.start),
+              lt: asUtc(bounds.endExclusive),
+            },
+          },
+          {
+            cleanForCleaningJob: { isNot: null },
+            activities: {
+              some: {
+                status: "COMPLETED",
+                performedDate: {
+                  gte: asUtc(bounds.start),
+                  lt: asUtc(bounds.endExclusive),
+                },
+              },
+            },
+          },
+        ],
         deletedAt: null,
         building: { customer: { organizationId: user.organizationId } },
         ...(buildingFilter ? { buildingId: buildingFilter } : {}),
         ...(technicianFilter ? { assignedTechnicianId: technicianFilter } : {}),
-        ...(statusFilter ? { status: statusFilter as never } : {}),
       },
       include: {
         building: true,
@@ -116,22 +224,110 @@ export default async function CalendarPage({
       : null,
   ]);
 
-  const filteredVisits = visits.filter((visit) => {
+  const visitCards = visits.flatMap((visit) => {
+    const job = visit.addForCleaningJob ?? visit.cleanForCleaningJob;
     const phase = visit.addForCleaningJob
       ? "ADD"
       : visit.cleanForCleaningJob
         ? "CLEAN"
         : "OTHER";
-    return !typeFilter || phase === typeFilter;
+    const scheduledDate = dateOnly(visit.scheduledDate);
+    const calendarDate =
+      visit.status === "COMPLETED" && visit.performedDate
+        ? dateOnly(visit.performedDate)
+        : scheduledDate;
+    const towers = job?.towers.map((tower) => tower.systemNameSnapshot) ?? [
+      ...new Set(
+        visit.activities.map((item) => item.coolingTowerSystem.systemName),
+      ),
+    ];
+    const card = {
+      id: visit.id,
+      jobId: job?.id,
+      phase,
+      activity:
+        phase === "ADD"
+          ? "Chemical addition"
+          : phase === "CLEAN"
+            ? "Cleaning"
+            : plainEnumLabel(
+                visit.activities[0]?.activityType ?? "Scheduled visit",
+              ),
+      address: `${visit.building.streetAddress}, ${visit.building.city}, ${visit.building.state}`,
+      building: visit.building.buildingName,
+      towers,
+      scheduledDate,
+      calendarDate,
+      technician: visit.assignedTechnician?.name,
+      status: visit.status,
+    } as const;
+    if (phase !== "CLEAN" || !job) return [card];
+
+    const completedByDate = new Map<string, string[]>();
+    const completedTowerIds = new Set<string>();
+    const names = new Map(
+      job.towers.map((tower) => [
+        tower.coolingTowerSystemId,
+        tower.systemNameSnapshot,
+      ]),
+    );
+    for (const activity of visit.activities) {
+      if (activity.status !== "COMPLETED" || !activity.performedDate) continue;
+      const name = names.get(activity.coolingTowerSystemId);
+      if (!name || completedTowerIds.has(activity.coolingTowerSystemId))
+        continue;
+      completedTowerIds.add(activity.coolingTowerSystemId);
+      const day = dateOnly(activity.performedDate);
+      const completed = completedByDate.get(day);
+      if (completed) completed.push(name);
+      else completedByDate.set(day, [name]);
+    }
+    if (!completedByDate.size) return [card];
+
+    const completedCards: (typeof card)[] = Array.from(
+      completedByDate,
+      ([day, completed]) => ({
+        ...card,
+        id: `${visit.id}:${day}`,
+        towers: completed,
+        calendarDate: day,
+        status: "COMPLETED" as const,
+      }),
+    );
+    const remaining = job.towers
+      .filter((tower) => !completedTowerIds.has(tower.coolingTowerSystemId))
+      .map((tower) => tower.systemNameSnapshot);
+    if (remaining.length && visit.status !== "COMPLETED")
+      completedCards.push({
+        ...card,
+        towers: remaining,
+        calendarDate: scheduledDate,
+      });
+    return completedCards;
   });
-  const visitsByDate = new Map<string, typeof filteredVisits>();
-  for (const visit of filteredVisits) {
-    const key = dateOnly(visit.scheduledDate);
-    visitsByDate.set(key, [...(visitsByDate.get(key) ?? []), visit]);
+  const visitsByDate = new Map<string, typeof visitCards>();
+  for (const visit of visitCards) {
+    const day = visit.calendarDate;
+    if (
+      day < bounds.start ||
+      day >= bounds.endExclusive ||
+      (typeFilter && visit.phase !== typeFilter) ||
+      (statusFilter && visit.status !== statusFilter)
+    )
+      continue;
+    const cards = visitsByDate.get(day);
+    if (cards) cards.push(visit);
+    else visitsByDate.set(day, [visit]);
   }
+  const visitHref = (visit: (typeof visitCards)[number]) =>
+    visit.jobId ? calendarHref({ job: visit.jobId }) : `/visits/${visit.id}`;
   const days: string[] = [];
   for (let day = bounds.start; day < bounds.endExclusive; day = addDays(day, 1))
     days.push(day);
+  const selectedDay =
+    typeof params.day === "string" && days.includes(params.day)
+      ? params.day
+      : null;
   const showNew = params.new === "1";
   const initialDate =
     typeof params.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(params.date)
@@ -143,23 +339,26 @@ export default async function CalendarPage({
       <PageHeader
         eyebrow="Planning"
         title="Calendar"
-        description="Plan cleaning visits. Work counts only after it is recorded as completed."
+        description="See planned visits and recorded work. Select a date to see the full day."
       />
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Link
             className="btn"
-            href={`/calendar?month=${moveMonth(month, -1)}`}
+            href={calendarHref({ month: moveMonth(month, -1), day: null })}
             aria-label="Previous month"
           >
             <ChevronLeft size={18} />
           </Link>
-          <Link className="btn" href="/calendar">
-            Today
+          <Link
+            className="btn"
+            href={calendarHref({ month: today.slice(0, 7), day: today })}
+          >
+            View today
           </Link>
           <Link
             className="btn"
-            href={`/calendar?month=${moveMonth(month, 1)}`}
+            href={calendarHref({ month: moveMonth(month, 1), day: null })}
             aria-label="Next month"
           >
             <ChevronRight size={18} />
@@ -170,7 +369,7 @@ export default async function CalendarPage({
         </div>
         <Link
           className="btn btn-primary"
-          href={`/calendar?month=${month}&new=1&date=${today}`}
+          href={calendarHref({ new: "1", date: today })}
         >
           <Plus size={18} /> Schedule cleaning
         </Link>
@@ -255,7 +454,7 @@ export default async function CalendarPage({
         </form>
       </details>
 
-      <div className="hidden grid-cols-7 border-x border-t border-slate-300 bg-slate-100 text-center text-xs font-black uppercase tracking-wide text-slate-600 md:grid">
+      <div className="hidden grid-cols-7 border-x border-t border-slate-300 bg-slate-100 text-center text-xs font-black uppercase tracking-wide text-slate-600 lg:grid">
         {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((name) => (
           <div
             key={name}
@@ -266,7 +465,7 @@ export default async function CalendarPage({
         ))}
       </div>
       <section
-        className="hidden gap-3 md:grid md:grid-cols-7 md:gap-0 md:border-l md:border-t md:border-slate-300"
+        className="hidden grid-cols-7 border-l border-t border-slate-300 lg:grid"
         aria-label={`${monthTitle(month)} schedule`}
       >
         {days.map((day) => {
@@ -275,16 +474,18 @@ export default async function CalendarPage({
           return (
             <div
               key={day}
-              className={`min-h-28 rounded-xl border border-slate-300 p-2 md:min-h-36 md:rounded-none md:border-l-0 md:border-t-0 ${inMonth ? "bg-white" : "bg-slate-100 text-slate-500"} ${day === today ? "ring-2 ring-inset ring-sky-500" : ""}`}
+              className={`min-h-36 min-w-0 border-b border-r border-slate-300 p-2 ${inMonth ? "bg-white" : "bg-slate-100 text-slate-500"} ${day === today ? "ring-2 ring-inset ring-sky-500" : ""}`}
             >
               <div className="mb-2 flex items-center justify-between">
-                <span
+                <Link
+                  href={calendarHref({ day })}
+                  aria-label={`View ${formatDate(day)} schedule`}
                   className={`grid size-8 place-items-center rounded-full text-sm font-black ${day === today ? "bg-sky-600 text-white" : ""}`}
                 >
                   {Number(day.slice(-2))}
-                </span>
+                </Link>
                 <Link
-                  href={`/calendar?month=${month}&new=1&date=${day}`}
+                  href={calendarHref({ new: "1", date: day })}
                   className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-sky-100 hover:text-sky-900"
                   aria-label={`Schedule cleaning on ${formatDate(day)}`}
                 >
@@ -292,50 +493,20 @@ export default async function CalendarPage({
                 </Link>
               </div>
               <div className="space-y-1.5">
-                {dayVisits.slice(0, 3).map((visit) => {
-                  const job =
-                    visit.addForCleaningJob ?? visit.cleanForCleaningJob;
-                  const phase = visit.addForCleaningJob
-                    ? "ADD"
-                    : visit.cleanForCleaningJob
-                      ? "CLEAN"
-                      : plainEnumLabel(
-                          visit.activities[0]?.activityType ?? "OTHER",
-                        );
-                  const towerNames =
-                    job?.towers.map((tower) => tower.systemNameSnapshot) ??
-                    visit.activities.map(
-                      (activity) => activity.coolingTowerSystem.systemName,
-                    );
-                  const href = job
-                    ? `/calendar?month=${month}&job=${job.id}`
-                    : `/visits/${visit.id}`;
-                  return (
-                    <Link
-                      key={visit.id}
-                      href={href}
-                      className={`block rounded-lg border-l-4 p-2 text-xs shadow-sm ${phase === "ADD" ? "border-violet-500 bg-violet-50 text-violet-950" : phase === "CLEAN" ? "border-sky-600 bg-sky-50 text-sky-950" : "border-slate-500 bg-slate-50 text-slate-950"}`}
-                    >
-                      <div className="font-black">
-                        {visitPhaseLabel(phase)} · {visit.building.buildingName}
-                      </div>
-                      <div className="mt-0.5 truncate">
-                        {visit.building.streetAddress}
-                      </div>
-                      <div className="mt-0.5 truncate font-bold">
-                        {job?.scopeMode === "ALL_TOWERS"
-                          ? "All towers"
-                          : towerNames.join(", ")}
-                      </div>
-                    </Link>
-                  );
-                })}
+                {dayVisits.slice(0, 3).map((visit) => (
+                  <CalendarVisitCard
+                    key={visit.id}
+                    visit={visit}
+                    href={visitHref(visit)}
+                    compact
+                  />
+                ))}
                 {dayVisits.length > 3 && (
                   <Link
                     className="block rounded-lg bg-slate-100 p-2 text-center text-xs font-black"
-                    href={`/calendar?month=${month}&day=${day}`}
+                    href={calendarHref({ day })}
                   >
-                    +{dayVisits.length - 3} more
+                    View all {dayVisits.length} visits
                   </Link>
                 )}
               </div>
@@ -345,7 +516,7 @@ export default async function CalendarPage({
       </section>
 
       <section
-        className="space-y-3 md:hidden"
+        className="space-y-3 lg:hidden"
         aria-label={`${monthTitle(month)} agenda`}
       >
         {days
@@ -356,44 +527,29 @@ export default async function CalendarPage({
           .map((day) => (
             <article key={day} className="panel overflow-hidden">
               <div className="flex items-center justify-between border-b border-slate-300 bg-slate-100 p-3">
-                <h3 className="font-black">{formatDate(day)}</h3>
+                <h3 className="font-black">
+                  <Link
+                    className="underline underline-offset-4"
+                    href={calendarHref({ day })}
+                  >
+                    {formatDate(day)}
+                  </Link>
+                </h3>
                 <Link
                   className="btn min-h-10"
-                  href={`/calendar?month=${month}&new=1&date=${day}`}
+                  href={calendarHref({ new: "1", date: day })}
                 >
                   Schedule work
                 </Link>
               </div>
               <div className="divide-y divide-slate-200">
-                {visitsByDate.get(day)!.map((visit) => {
-                  const job =
-                    visit.addForCleaningJob ?? visit.cleanForCleaningJob;
-                  const phase = visit.addForCleaningJob
-                    ? "ADD"
-                    : visit.cleanForCleaningJob
-                      ? "CLEAN"
-                      : plainEnumLabel(
-                          visit.activities[0]?.activityType ?? "OTHER",
-                        );
-                  return (
-                    <Link
-                      key={visit.id}
-                      href={
-                        job
-                          ? `/calendar?month=${month}&job=${job.id}`
-                          : `/visits/${visit.id}`
-                      }
-                      className="block p-3"
-                    >
-                      <div className="font-black">
-                        {visitPhaseLabel(phase)} · {visit.building.buildingName}
-                      </div>
-                      <div className="mt-1 text-sm text-slate-600">
-                        {visit.building.streetAddress}
-                      </div>
-                    </Link>
-                  );
-                })}
+                {visitsByDate.get(day)!.map((visit) => (
+                  <CalendarVisitCard
+                    key={visit.id}
+                    visit={visit}
+                    href={visitHref(visit)}
+                  />
+                ))}
               </div>
             </article>
           ))}
@@ -403,65 +559,51 @@ export default async function CalendarPage({
             (visitsByDate.get(day)?.length ?? 0) === 0,
         ) && (
           <div className="panel p-6 text-center">
-            <CalendarEmptyState month={month} today={today} />
+            <CalendarEmptyState
+              month={month}
+              scheduleHref={calendarHref({ new: "1", date: today })}
+            />
           </div>
         )}
       </section>
 
-      {typeof params.day === "string" && visitsByDate.has(params.day) && (
+      {selectedDay && !showNew && !selectedJob && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/60 p-3 sm:p-6">
           <div className="mx-auto max-w-2xl rounded-2xl bg-white p-5 shadow-2xl sm:p-7">
             <div className="mb-4 flex items-center justify-between gap-3">
               <div>
                 <div className="label">Full day schedule</div>
                 <h2 className="text-2xl font-black">
-                  {formatDate(params.day)}
+                  {formatDate(selectedDay)}
                 </h2>
               </div>
               <Link
                 className="btn"
-                href={`/calendar?month=${month}`}
+                href={calendarHref({ day: null })}
                 aria-label="Close day schedule"
               >
-                <X size={18} />
+                <X size={18} aria-hidden /> Back to Calendar
               </Link>
             </div>
             <div className="space-y-3">
-              {visitsByDate.get(params.day)!.map((visit) => {
-                const job =
-                  visit.addForCleaningJob ?? visit.cleanForCleaningJob;
-                const phase = visit.addForCleaningJob
-                  ? "ADD"
-                  : visit.cleanForCleaningJob
-                    ? "CLEAN"
-                    : plainEnumLabel(
-                        visit.activities[0]?.activityType ?? "OTHER",
-                      );
-                return (
-                  <Link
-                    key={visit.id}
-                    href={
-                      job
-                        ? `/calendar?month=${month}&job=${job.id}`
-                        : `/visits/${visit.id}`
-                    }
-                    className="block rounded-xl border border-slate-300 p-4 hover:border-sky-500"
-                  >
-                    <div className="font-black">
-                      {visitPhaseLabel(phase)} · {visit.building.buildingName}
-                    </div>
-                    <div className="mt-1 text-sm text-slate-600">
-                      {visit.building.streetAddress}
-                    </div>
-                    <div className="mt-2 text-sm font-bold">
-                      Status: {plainEnumLabel(visit.status)}
-                      {visit.assignedTechnician
-                        ? ` · ${visit.assignedTechnician.name}`
-                        : " · Unassigned"}
-                    </div>
-                  </Link>
-                );
-              })}
+              <Link
+                className="btn btn-primary"
+                href={calendarHref({ new: "1", date: selectedDay })}
+              >
+                Schedule cleaning on this day
+              </Link>
+              {(visitsByDate.get(selectedDay) ?? []).map((visit) => (
+                <CalendarVisitCard
+                  key={visit.id}
+                  visit={visit}
+                  href={visitHref(visit)}
+                />
+              ))}
+              {!visitsByDate.has(selectedDay) && (
+                <p className="text-sm text-slate-600">
+                  No visits match this day.
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -482,15 +624,24 @@ export default async function CalendarPage({
                 </h2>
               </div>
               <Link
-                href={`/calendar?month=${month}`}
+                href={calendarPath}
                 className="btn"
-                aria-label="Close"
+                aria-label="Back to Calendar"
               >
-                <X size={18} />
+                <X size={18} aria-hidden /> Back to Calendar
               </Link>
             </div>
+            {typeof params.workflowNotice === "string" && (
+              <p
+                className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 font-bold text-emerald-950"
+                role="status"
+              >
+                {params.workflowNotice}
+              </p>
+            )}
             {showNew ? (
               <CleaningJobForm
+                returnTo={calendarPath}
                 buildings={buildings.map((building) => ({
                   id: building.id,
                   name: building.buildingName,
@@ -517,6 +668,7 @@ export default async function CalendarPage({
               selectedJob && (
                 <CalendarJobDetails
                   job={selectedJob}
+                  returnTo={calendarPath}
                   technicians={technicians}
                 />
               )
@@ -530,10 +682,10 @@ export default async function CalendarPage({
 
 function CalendarEmptyState({
   month,
-  today,
+  scheduleHref,
 }: {
   month: string;
-  today: string;
+  scheduleHref: string;
 }) {
   return (
     <>
@@ -544,10 +696,7 @@ function CalendarEmptyState({
         Choose Schedule cleaning to add linked chemical addition and cleaning
         visits.
       </p>
-      <Link
-        className="btn btn-primary mt-4"
-        href={`/calendar?month=${month}&new=1&date=${today}`}
-      >
+      <Link className="btn btn-primary mt-4" href={scheduleHref}>
         Schedule cleaning
       </Link>
     </>

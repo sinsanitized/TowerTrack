@@ -52,6 +52,26 @@ const tower = (
 });
 
 describe("all tower deadline rows", () => {
+  it("uses distinct colors for overdue, current-week, and later work", () => {
+    const rows = buildTowerDeadlineRows(
+      [
+        tower("ct", "CT", [
+          obligation("past", { latest: "2026-07-19" }),
+          obligation("week", { latest: "2026-07-21" }),
+          obligation("later", { latest: "2026-08-20" }),
+        ]),
+      ],
+      "2026-07-20",
+    );
+    expect(
+      rows.map(({ status, statusColor }) => [status, statusColor]),
+    ).toEqual([
+      ["Overdue", "RED"],
+      ["Due this week", "CYAN"],
+      ["Due later", "GRAY"],
+    ]);
+  });
+
   it("excludes customer-managed sampling from deadline work", () => {
     const our = buildTowerDeadlineRows(
       [tower("ours", "Ours", [obligation("o")])],

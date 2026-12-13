@@ -10,6 +10,24 @@ import { db } from "@/lib/db";
 import { cleaningGapMessage, shiftCleaningDate } from "@/lib/cleaning-schedule";
 import { rebuildSystemComplianceProjections } from "@/lib/obligation-projections";
 
+import { safeReturnPath, withWorkflowParams } from "@/lib/workflow-context";
+
+function calendarReturn(
+  formData: FormData,
+  jobId: string,
+  notice?: string,
+  status: Record<string, string> = {},
+) {
+  const requested = safeReturnPath(formData.get("returnTo"));
+  const calendarPath =
+    requested?.split(/[?#]/)[0] === "/calendar" ? requested : "/calendar";
+  return withWorkflowParams(calendarPath, {
+    job: jobId,
+    workflowNotice: notice ?? null,
+    ...status,
+  });
+}
+
 const schedulingRoles = [
   UserRole.ADMIN,
   UserRole.OPERATIONS_MANAGER,
@@ -166,7 +184,9 @@ export async function createCleaningJobAction(formData: FormData) {
     return created;
   });
   scheduleRefresh(job.id);
-  redirect(`/calendar?job=${job.id}&saved=1`);
+  redirect(
+    calendarReturn(formData, job.id, "Cleaning job scheduled.", { saved: "1" }),
+  );
 }
 
 export async function updateCleaningJobAction(formData: FormData) {
@@ -267,7 +287,9 @@ export async function updateCleaningJobAction(formData: FormData) {
     });
   });
   scheduleRefresh(job.id);
-  redirect(`/calendar?job=${job.id}&updated=1`);
+  redirect(
+    calendarReturn(formData, job.id, "Schedule updated.", { updated: "1" }),
+  );
 }
 
 export async function completeAddVisitAction(formData: FormData) {
@@ -296,7 +318,7 @@ export async function completeAddVisitAction(formData: FormData) {
   });
   if (job.addVisit.status === VisitStatus.COMPLETED) {
     scheduleRefresh(job.id);
-    redirect(`/calendar?job=${job.id}`);
+    redirect(calendarReturn(formData, job.id));
   }
   await db.$transaction(async (tx) => {
     await tx.visit.update({
@@ -327,7 +349,7 @@ export async function completeAddVisitAction(formData: FormData) {
     });
   });
   scheduleRefresh(job.id);
-  redirect(`/calendar?job=${job.id}`);
+  redirect(calendarReturn(formData, job.id, "Chemical addition saved."));
 }
 
 export async function completeCleaningTowersAction(formData: FormData) {
@@ -437,7 +459,11 @@ export async function completeCleaningTowersAction(formData: FormData) {
   scheduleRefresh(parsed.jobId);
   for (const systemId of parsed.systemIds)
     revalidatePath(`/systems/${systemId}`);
-  redirect(`/calendar?job=${parsed.jobId}&completed=1`);
+  redirect(
+    calendarReturn(formData, parsed.jobId, "Cleaning record saved.", {
+      completed: "1",
+    }),
+  );
 }
 
 export async function completeCleaningTowerAction(formData: FormData) {
@@ -468,7 +494,7 @@ export async function completeCleaningTowerAction(formData: FormData) {
   });
   if (target.completedByServiceEventId) {
     scheduleRefresh(parsed.jobId);
-    redirect(`/calendar?job=${parsed.jobId}`);
+    redirect(calendarReturn(formData, parsed.jobId));
   }
   await db.$transaction(async (tx) => {
     const event = await tx.serviceEvent.create({
@@ -533,7 +559,11 @@ export async function completeCleaningTowerAction(formData: FormData) {
   });
   scheduleRefresh(parsed.jobId);
   revalidatePath(`/systems/${parsed.systemId}`);
-  redirect(`/calendar?job=${parsed.jobId}&completed=1`);
+  redirect(
+    calendarReturn(formData, parsed.jobId, "Cleaning record saved.", {
+      completed: "1",
+    }),
+  );
 }
 
 export async function cancelCleaningJobAction(formData: FormData) {
@@ -596,5 +626,7 @@ export async function cancelCleaningJobAction(formData: FormData) {
     });
   });
   scheduleRefresh(job.id);
-  redirect("/calendar?cancelled=1");
+  redirect(
+    calendarReturn(formData, job.id, "Visit cancelled.", { cancelled: "1" }),
+  );
 }

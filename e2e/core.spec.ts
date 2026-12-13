@@ -1,4 +1,26 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
+
+async function expectNavigationGroups(navigation: Locator) {
+  const groups = navigation.getByRole("group");
+  await expect(groups).toHaveCount(3);
+  await expect(groups.nth(0)).toHaveAccessibleName("Daily work");
+  await expect(groups.nth(0).getByRole("link")).toHaveText([
+    "Today",
+    "Deadlines",
+    "Sample results",
+    "Calendar",
+  ]);
+  await expect(groups.nth(1)).toHaveAccessibleName("Towers and records");
+  await expect(groups.nth(1).getByRole("link")).toHaveText([
+    "Towers",
+    "All records",
+  ]);
+  await expect(groups.nth(2)).toHaveAccessibleName("Setup");
+  await expect(groups.nth(2).getByRole("link")).toHaveText([
+    "Customers",
+    "Settings",
+  ]);
+}
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/login");
@@ -23,7 +45,7 @@ test("laboratory entry requires an explicit detected result", async ({
 
   const recorder = page.locator("#record-event");
   await expect(
-    recorder.getByText("Choose the result shown on the laboratory report."),
+    recorder.getByText("Choose the result shown on the lab report."),
   ).toBeVisible();
   await expect(recorder.getByLabel("Result (CFU/mL)")).toHaveCount(0);
   const detected = recorder.getByLabel("Detected", { exact: true });
@@ -185,6 +207,7 @@ test("secondary workflow destinations are removed from primary navigation", asyn
   const navigation = page.getByRole("navigation", {
     name: "Primary navigation",
   });
+  await expectNavigationGroups(navigation);
   await expect(
     navigation.getByRole("link", { name: "Corrective Actions" }),
   ).toHaveCount(0);
@@ -276,7 +299,7 @@ test("priority queue remains scannable on a phone-sized screen", async ({
 test("mobile navigation stays compact and exposes the active destinations", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 390, height: 640 });
   await page.goto("/");
   await expect(
     page.getByRole("navigation", { name: "Primary navigation" }),
@@ -286,12 +309,43 @@ test("mobile navigation stays compact and exposes the active destinations", asyn
     name: "Mobile navigation",
   });
   await expect(navigation).toBeVisible();
+  await expectNavigationGroups(navigation);
   await expect(
     navigation.getByRole("link", { name: "Today", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await expect(
-    navigation.getByRole("link", { name: "Deadline register" }),
+    navigation.getByRole("link", { name: "Deadlines" }),
   ).toBeVisible();
+  await navigation
+    .getByRole("link", { name: "Sample results", exact: true })
+    .click();
+  await expect(page).toHaveURL("/samples");
+  await expect(navigation).toBeHidden();
+  await expect(
+    page.getByRole("heading", { name: "Sample results", exact: true }),
+  ).toBeVisible();
+  await page.getByText("Menu", { exact: true }).click();
+  await expect(
+    navigation.getByRole("link", { name: "Sample results", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+
+  await navigation.getByRole("link", { name: "Towers", exact: true }).click();
+  await page
+    .locator("article[data-action-label]")
+    .first()
+    .getByRole("link", { name: /^Open / })
+    .click();
+  await expect(page).toHaveURL(/\/systems\//);
+  await page.getByText("Menu", { exact: true }).click();
+  await expect(
+    navigation.getByRole("link", { name: "Towers", exact: true }),
+  ).toHaveAttribute("aria-current", "location");
+
+  await page.goto("/admin/legacy-import");
+  await page.getByText("Menu", { exact: true }).click();
+  await expect(
+    navigation.getByRole("link", { name: "Settings", exact: true }),
+  ).toHaveAttribute("aria-current", "location");
 });
 
 test("top search finds towers by building and job number", async ({ page }) => {
@@ -474,7 +528,7 @@ test("legacy sample correction route opens the audited event editor", async ({
   await expect(page).toHaveURL(/\/events\//);
   await expect(
     page.getByRole("heading", {
-      name: "The information is wrong—replace it with corrected information",
+      name: "Enter the corrected details",
     }),
   ).toBeVisible();
   await expect(page.getByText("Correction reason (required)")).toBeVisible();
@@ -495,7 +549,7 @@ test("operations manager can open and correct an individual event", async ({
     .click();
   await expect(
     page.getByRole("heading", {
-      name: "The information is wrong—replace it with corrected information",
+      name: "Enter the corrected details",
     }),
   ).toBeVisible();
   await expect(
@@ -503,7 +557,7 @@ test("operations manager can open and correct an individual event", async ({
   ).toBeVisible();
   await expect(page.getByLabel(/date.*Required/)).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Correction impact preview" }),
+    page.getByRole("heading", { name: "Before saving" }),
   ).toBeVisible();
   await page.getByLabel(/date.*Required/).fill("2026-07-12");
   await page

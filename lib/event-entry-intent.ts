@@ -1,3 +1,4 @@
+import { safeReturnPath } from "@/lib/workflow-context";
 import type { RegulatoryEventType } from "@/lib/obligation-engine";
 
 const eventEntryIntentNames = [
@@ -60,12 +61,7 @@ export function parseEventEntryIntent(
     !eventEntryIntentNames.includes(record as EventEntryIntentName)
   )
     return null;
-  const safeReturnTo =
-    typeof query.returnTo === "string" &&
-    query.returnTo.startsWith("/") &&
-    !query.returnTo.startsWith("//")
-      ? query.returnTo
-      : undefined;
+  const safeReturnTo = safeReturnPath(query.returnTo) ?? undefined;
   return {
     type: record as EventEntryIntentName,
     towerId,

@@ -54,10 +54,12 @@ export function EventEditor({
   currentDate,
   rulePeriods,
   availableSamples,
+  returnTo,
 }: {
   event: EditableEvent;
   systemId: string;
   currentDate: string;
+  returnTo?: string;
   rulePeriods: RulePreviewPeriod[];
   availableSamples: SampleChoice[];
 }) {
@@ -115,21 +117,20 @@ export function EventEditor({
     : [];
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[1.45fr_1fr]">
+    <div className="mx-auto grid w-full max-w-4xl gap-6">
       <form
         action={correctServiceEventAction}
-        className="panel p-6"
+        className="entry-form panel min-w-0 p-4 sm:p-6"
         onChangeCapture={markDirty}
         onSubmitCapture={clearDirty}
       >
         <input type="hidden" name="eventId" value={event.id} />
+        {returnTo && <input type="hidden" name="returnTo" value={returnTo} />}
         <div className="label">Editable compliance record</div>
-        <h2 className="mt-1 text-xl font-black">
-          The information is wrong—replace it with corrected information
-        </h2>
+        <h2 className="mt-1 text-xl font-black">Enter the corrected details</h2>
         <p className="mt-2 text-sm text-slate-600">
-          Saving creates an audited replacement and recalculates every open
-          obligation. The original record remains visible.
+          Saving keeps the original in history and updates deadlines using your
+          correction.
         </p>
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           <div className="rounded-lg border border-slate-200 p-3 md:col-span-2">
@@ -321,35 +322,9 @@ export function EventEditor({
             />
           </label>
         </div>
-        <div className="mt-5 flex flex-wrap gap-3">
-          <SubmitButton
-            pendingLabel="Saving corrected record…"
-            disabled={Boolean(preview.error)}
-          >
-            <Save size={17} /> Save corrected record
-          </SubmitButton>
-          <Link
-            className={buttonClass("secondary")}
-            href={`/systems/${systemId}`}
-          >
-            Cancel
-          </Link>
-          {dirty && (
-            <span
-              className="self-center text-sm font-bold text-amber-800"
-              role="status"
-            >
-              Unsaved changes
-            </span>
-          )}
-        </div>
-      </form>
-
-      <div className="space-y-6">
-        <section className="panel p-5">
-          <div className="label">Before saving</div>
-          <h2 className="mt-1 text-xl font-black">Correction impact preview</h2>
-          <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-1">
+        <section className="mt-5 rounded-xl border border-slate-200 p-4">
+          <h2 className="text-lg font-black">Before saving</h2>
+          <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-2">
             <div>
               <dt className="label">Record type</dt>
               <dd className="font-black">
@@ -358,10 +333,9 @@ export function EventEditor({
             </div>
             <ComplianceDate value={eventDate} label="Corrected record date" />
           </dl>
-          <div className="mt-4 rounded-lg bg-purple-50 p-3 text-sm font-bold text-purple-950">
-            All open sample, inspection, reporting, and corrective projections
-            will be rebuilt from the active compliance-record history. Completed
-            work is preserved.
+          <div className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+            TowerTrack updates open deadlines from the valid records and keeps
+            completed work in history.
           </div>
           <div className="mt-4 space-y-3">
             {preview.error ? (
@@ -411,54 +385,80 @@ export function EventEditor({
             )}
           </div>
         </section>
-        <section className="rounded-xl border border-red-200 bg-red-50 p-5 text-red-950">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 shrink-0" size={19} />
-            <div>
-              <h2 className="font-black">
-                This record should not exist—mark it invalid
-              </h2>
-              <p className="mt-1 text-sm">
-                Marking it invalid keeps it visible in audit history and
-                recalculates compliance from the remaining valid records.
-              </p>
-            </div>
-          </div>
-          <form action={voidServiceEventAction} className="mt-4 space-y-3">
-            <input type="hidden" name="eventId" value={event.id} />
-            <label className="block">
-              <span className="label">
-                Reason this record is invalid · Required
-              </span>
-              <textarea
-                className="field mt-1 min-h-20"
-                name="reason"
-                minLength={8}
-                required
-              />
-            </label>
-            <label className="flex items-start gap-2 rounded-lg border border-red-300 bg-white p-3 text-sm font-bold">
-              <input
-                className="mt-1"
-                type="checkbox"
-                name="confirmVoid"
-                value="yes"
-                required
-              />
-              <span>
-                I understand this marks the record invalid, keeps it in audit
-                history, and recalculates dependent requirements and deadlines.
-              </span>
-            </label>
-            <SubmitButton
-              variant="destructive"
-              pendingLabel="Marking record invalid…"
+        <div className="mt-5 grid gap-3 sm:flex sm:flex-wrap">
+          <SubmitButton
+            pendingLabel="Saving corrected record…"
+            disabled={Boolean(preview.error)}
+          >
+            <Save size={17} /> Save corrected record
+          </SubmitButton>
+          <Link
+            className={buttonClass("secondary")}
+            href={
+              returnTo ?? `/systems/${systemId}?view=history#regulatory-events`
+            }
+          >
+            Cancel correction
+          </Link>
+          {dirty && (
+            <span
+              className="self-center text-sm font-bold text-amber-800"
+              role="status"
             >
-              Mark record invalid
-            </SubmitButton>
-          </form>
-        </section>
-      </div>
+              Unsaved changes
+            </span>
+          )}
+        </div>
+      </form>
+
+      <details className="entry-form rounded-xl border border-red-200 bg-red-50 p-4 text-red-950 sm:p-5">
+        <summary className="cursor-pointer font-black">
+          <AlertTriangle
+            className="mr-2 inline-block align-text-bottom"
+            size={19}
+            aria-hidden
+          />
+          Mark this record invalid
+        </summary>
+        <p className="mt-2 text-sm">
+          Use this when the event did not happen or was recorded in error. The
+          record stays in history, and TowerTrack recalculates deadlines.
+        </p>
+        <form action={voidServiceEventAction} className="mt-4 space-y-3">
+          <input type="hidden" name="eventId" value={event.id} />
+          {returnTo && <input type="hidden" name="returnTo" value={returnTo} />}
+          <label className="block">
+            <span className="label">
+              Reason this record is invalid · Required
+            </span>
+            <textarea
+              className="field mt-1 min-h-20"
+              name="reason"
+              minLength={8}
+              required
+            />
+          </label>
+          <label className="flex items-start gap-2 rounded-lg border border-red-300 bg-white p-3 text-sm font-bold">
+            <input
+              className="mt-1"
+              type="checkbox"
+              name="confirmVoid"
+              value="yes"
+              required
+            />
+            <span>
+              I understand this marks the record invalid, keeps it in audit
+              history, and recalculates dependent requirements and deadlines.
+            </span>
+          </label>
+          <SubmitButton
+            variant="destructive"
+            pendingLabel="Marking record invalid…"
+          >
+            Mark record invalid
+          </SubmitButton>
+        </form>
+      </details>
     </div>
   );
 }

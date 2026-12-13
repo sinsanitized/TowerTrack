@@ -1,3 +1,4 @@
+import { WorkActionIcon } from "@/components/work-action-icon";
 import Link from "next/link";
 import { Layers3 } from "lucide-react";
 import { ComplianceDate, ComplianceWindow } from "@/components/compliance-date";
@@ -89,6 +90,18 @@ export function TowerActionList({
                 })
               : null
             : completionHrefForObligation(systemId, item);
+        const [actionLabel, actionIcon] =
+          item.category === "REPORTING_ACTION"
+            ? ["Record submission", "REPORT_SUBMITTED"]
+            : item.category === "SAMPLE"
+              ? isResampleObligation(item.type)
+                ? ["Record resample", "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED"]
+                : ["Record sample", "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED"]
+              : item.category === "INSPECTION"
+                ? ["Record inspection", "QUARTERLY_INSPECTION_COMPLETED"]
+                : item.type.includes("CLEANING")
+                  ? ["Record cleaning", "CLEANING_COMPLETED"]
+                  : ["Record completion", ""];
         return (
           <ClickableRow
             as="article"
@@ -146,6 +159,7 @@ export function TowerActionList({
                       obligationId: item.id,
                     })}
                   >
+                    <WorkActionIcon action="ROUTINE_LEGIONELLA_SAMPLE_COLLECTED" />
                     Record external sample
                   </Link>
                 ) : (
@@ -172,6 +186,7 @@ export function TowerActionList({
                       obligationId: item.id,
                     })}
                   >
+                    <WorkActionIcon action="BACTERIOLOGICAL_SAMPLE_COLLECTED" />
                     Record bacteriological sample
                   </Link>
                 ) : (
@@ -187,17 +202,8 @@ export function TowerActionList({
                   )}
                   href={completionHrefForObligation(systemId, item)}
                 >
-                  {item.category === "REPORTING_ACTION"
-                    ? "Record submission"
-                    : item.category === "SAMPLE"
-                      ? isResampleObligation(item.type)
-                        ? "Record resample"
-                        : "Record sample"
-                      : item.category === "INSPECTION"
-                        ? "Record inspection"
-                        : item.type.includes("CLEANING")
-                          ? "Record cleaning"
-                          : "Record completion"}
+                  <WorkActionIcon action={actionIcon} />
+                  {actionLabel}
                 </Link>
               )}
             </div>

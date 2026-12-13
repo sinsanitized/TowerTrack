@@ -135,7 +135,7 @@ export type TowerDeadlineRow = {
   workingDaysDisplay: string;
   workingDaysAccessible: string;
   status: DeadlineStatus;
-  statusColor: "RED" | "YELLOW" | "BLUE" | "GRAY" | "PURPLE";
+  statusColor: "RED" | "CYAN" | "BLUE" | "GRAY" | "PURPLE";
   executionState: DeadlineExecutionState;
   executionStateColor: "BLUE" | "PURPLE" | "GREEN" | "GRAY";
   executionLane:
@@ -308,8 +308,7 @@ function statusFor(
     return { label: "Overdue", color: "RED" };
   if (!obligation.latest) return { label: "Review required", color: "PURPLE" };
   const period = deadlinePeriodForDate(obligation.latest, today);
-  if (period === "THIS_WEEK")
-    return { label: "Due this week", color: "YELLOW" };
+  if (period === "THIS_WEEK") return { label: "Due this week", color: "CYAN" };
   if (period === "NEXT_WEEK") return { label: "Due next week", color: "BLUE" };
   return { label: "Due later", color: "GRAY" };
 }

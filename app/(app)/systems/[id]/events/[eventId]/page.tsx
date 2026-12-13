@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/page-header";
+import { safeReturnPath, withReturnPath } from "@/lib/workflow-context";
 import { EventEditor } from "@/components/event-editor";
 import { StatusBadge } from "@/components/status-badge";
 import { requireUser } from "@/lib/auth";
@@ -33,10 +34,19 @@ export default async function EventPage({
   searchParams,
 }: {
   params: Promise<{ id: string; eventId: string }>;
-  searchParams: Promise<{ edit?: string }>;
+  searchParams: Promise<{
+    edit?: string;
+    returnTo?: string;
+    workflowNotice?: string;
+  }>;
 }) {
   const { id, eventId } = await params;
   const query = await searchParams;
+  const requestedReturn = safeReturnPath(query.returnTo);
+  const returnTo =
+    requestedReturn?.split(/[?#]/)[0] === "/history"
+      ? requestedReturn
+      : undefined;
   const user = await requireUser();
   const event = await db.serviceEvent.findFirst({
     where: {
@@ -143,7 +153,8 @@ export default async function EventPage({
       <PageHeader
         eyebrow={`${system.building.customer.name} · Compliance record`}
         title={plainEnumLabel(event.eventType)}
-        description={`${system.building.buildingName} — ${system.systemName} · ${formatDate(event.eventDate)}`}
+        context={`${system.building.buildingName} — ${system.systemName} · ${system.building.streetAddress}, ${system.building.city}, ${system.building.state}`}
+        description={`Recorded date: ${formatDate(event.eventDate)}`}
         actions={
           <div className="flex flex-wrap gap-2">
             {sampleAwaitingResult && (
@@ -153,18 +164,34 @@ export default async function EventPage({
                   type: "result",
                   towerId: id,
                   sampleEventId: event.id,
-                  returnTo: `/systems/${id}/events/${event.id}`,
+                  returnTo: returnTo
+                    ? withReturnPath(
+                        `/systems/${id}/events/${event.id}`,
+                        returnTo,
+                      )
+                    : `/systems/${id}/events/${event.id}`,
                 })}
               >
                 Record lab result for this sample
               </Link>
             )}
-            <Link className="btn" href={`/systems/${id}#regulatory-events`}>
-              Back to compliance records
+            <Link
+              className="btn"
+              href={returnTo ?? `/systems/${id}?view=history#regulatory-events`}
+            >
+              {returnTo ? "Back to All records" : "Back to Tower records"}
             </Link>
           </div>
         }
       />
+      {typeof query.workflowNotice === "string" && (
+        <p
+          className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 font-bold text-emerald-950"
+          role="status"
+        >
+          {query.workflowNotice}
+        </p>
+      )}
       {event.performedByResponsibility !== "OUR_COMPANY" && (
         <details className="panel mb-5 p-4">
           <summary className="cursor-pointer list-none font-black text-purple-900">
@@ -229,15 +256,16 @@ export default async function EventPage({
         )}
       {canEdit ? (
         <details className="panel p-5" open={query.edit === "1"}>
-          <summary className="cursor-pointer list-none font-black text-emerald-900">
-            Advanced record actions
+          <summary className="cursor-pointer font-black text-sky-900">
+            Correct this record
             <span className="mt-1 block text-sm font-medium text-slate-600">
-              Correct or invalidate this record
+              Fix the date or details. The original stays in history.
             </span>
           </summary>
           <div className="mt-5 border-t border-slate-200 pt-5">
             <EventEditor
               systemId={id}
+              returnTo={returnTo}
               currentDate={todayDateOnly()}
               event={{
                 id: event.id,

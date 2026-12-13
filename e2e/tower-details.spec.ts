@@ -21,6 +21,18 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("tower details uses focused role-aware views", async ({ page }) => {
+  const towerHeader = page
+    .locator("main header")
+    .filter({ has: page.getByRole("heading", { level: 1 }) });
+  const towerHeading = await towerHeader
+    .getByRole("heading", { level: 1 })
+    .innerText();
+  const towerAddress = await towerHeader.locator("p").innerText();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Primary navigation" })
+      .getByRole("link", { name: "Towers", exact: true }),
+  ).toHaveAttribute("aria-current", "location");
   await expect(
     page.getByRole("heading", { name: "Next required actions" }),
   ).toHaveCount(0);
@@ -62,7 +74,7 @@ test("tower details uses focused role-aware views", async ({ page }) => {
   const cancel = drawer.getByRole("button", { name: "Cancel", exact: true });
   await expect(saveEvent).toHaveClass(/btn-primary/);
   await expect(cancel).not.toHaveClass(/btn-primary/);
-  await expect(drawer.getByText(/^Save impact —/)).toBeVisible();
+  await expect(drawer.getByText(/^Before saving —/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);
   await expect(recordButton).toBeFocused();
@@ -100,7 +112,7 @@ test("tower details uses focused role-aware views", async ({ page }) => {
   ).toBeVisible();
 
   await page
-    .getByRole("link", { name: "Settings", exact: true })
+    .getByRole("link", { name: "Tower settings", exact: true })
     .last()
     .click();
   await expect(
@@ -109,6 +121,10 @@ test("tower details uses focused role-aware views", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Current rule assignment" }),
   ).toBeVisible();
+  await expect(towerHeader.getByRole("heading", { level: 1 })).toHaveText(
+    towerHeading,
+  );
+  await expect(towerHeader.locator("p")).toHaveText(towerAddress);
 });
 
 test("samples prioritize action and expose clear status views", async ({
@@ -116,7 +132,7 @@ test("samples prioritize action and expose clear status views", async ({
 }) => {
   await page.goto("/samples");
   await expect(
-    page.getByRole("heading", { name: "Samples", exact: true }),
+    page.getByRole("heading", { name: "Sample results", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: /Enter results/ }),
@@ -134,6 +150,13 @@ test("samples prioritize action and expose clear status views", async ({
       name: "Find a customer, facility, tower, or job",
     }),
   ).toBeVisible();
+
+  await page.goto("/samples?q=no-matching-tower&workflowNotice=Record+saved");
+  await expect(page.getByText("Record saved", { exact: true })).toBeVisible();
+  await expect(page.getByText("No samples match this view")).toBeVisible();
+  await expect(
+    page.getByText("Continue with the next sample below."),
+  ).toHaveCount(0);
 });
 
 test("records are ordered by completed event date, newest first", async ({
@@ -147,4 +170,34 @@ test("records are ordered by completed event date, newest first", async ({
     );
 
   expect(dates).toEqual([...dates].sort((a, b) => b.localeCompare(a)));
+});
+
+test("record entry stays readable on a narrow phone in both themes", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 680 });
+  await page.getByRole("button", { name: "Record completed work" }).click();
+  const drawer = page.getByRole("dialog");
+  await drawer.getByRole("button", { name: "Inspection" }).click();
+  const date = drawer.getByLabel(/Inspection completion date/);
+  const save = drawer.getByRole("button", { name: "Save inspection" });
+  await expect(date).toBeFocused();
+  for (const theme of ["light", "dark"]) {
+    await page.locator("html").evaluate((root, value) => {
+      root.dataset.theme = value;
+    }, theme);
+    await expect(date).toHaveCSS("font-size", "16px");
+    await expect(date).toHaveCSS("outline-width", "2px");
+    for (const control of [
+      date,
+      save,
+      drawer.getByRole("button", { name: "Close event recorder" }),
+    ]) {
+      const box = await control.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.height).toBeGreaterThanOrEqual(48);
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+    }
+  }
 });

@@ -15,10 +15,13 @@ export function LegionellaResultInput({
   const noneDetected = mode === "NONE";
 
   return (
-    <fieldset>
+    <fieldset className="min-w-0 sm:col-span-2">
       <legend className="label">Legionella result · Required</legend>
-      <div className="mt-2 flex flex-wrap gap-4 text-sm text-slate-700">
-        <label className="flex items-center gap-2">
+      <p className="mt-1 text-sm text-slate-600">
+        Choose the result shown on the lab report.
+      </p>
+      <div className="mt-2 grid gap-2 min-[430px]:grid-cols-2">
+        <label className="entry-choice">
           <input
             type="radio"
             name="legionellaResultMode"
@@ -31,7 +34,7 @@ export function LegionellaResultInput({
           />
           None detected
         </label>
-        <label className="flex items-center gap-2">
+        <label className="entry-choice">
           <input
             type="radio"
             name="legionellaResultMode"
@@ -44,20 +47,14 @@ export function LegionellaResultInput({
           Detected
         </label>
       </div>
-      {mode === "" ? (
-        <p className="mt-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm font-bold text-blue-950">
-          Choose the result shown on the laboratory report.
-        </p>
-      ) : noneDetected ? (
-        <>
-          <input type="hidden" name="cfuPerMl" value="0" />
-          <p className="mt-2 text-sm font-medium text-emerald-700">
-            None detected
-          </p>
-        </>
+      {mode === "" ? null : noneDetected ? (
+        <input type="hidden" name="cfuPerMl" value="0" />
       ) : (
         <label className="mt-3 block">
           <span className="label">Result (CFU/mL) · Required</span>
+          <span className="mt-1 block text-sm text-slate-600">
+            Copy the number shown next to CFU/mL on the lab report.
+          </span>
           <input
             className="field mt-1"
             name="cfuPerMl"

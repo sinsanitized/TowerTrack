@@ -1,3 +1,4 @@
+import { safeReturnPath, workflowDestination } from "@/lib/workflow-context";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
@@ -53,10 +54,8 @@ export default async function EditCustomerTowerPage({
     returnTo: requestedReturnTo,
     section: requestedSection,
   } = await searchParams;
-  const returnTo =
-    requestedReturnTo?.startsWith("/") && !requestedReturnTo.startsWith("//")
-      ? requestedReturnTo
-      : null;
+  const returnTo = safeReturnPath(requestedReturnTo);
+  const returnLabel = workflowDestination(returnTo);
   const focusedResponsibility = serviceResponsibilityFamilies.find(
     ([key]) => key === focus,
   )?.[0];
@@ -108,6 +107,7 @@ export default async function EditCustomerTowerPage({
               ? `Compliance rules — ${system.systemName}`
               : `Edit ${system.building.customer.name} — ${system.systemName}`
         }
+        context={`${system.building.buildingName} · ${system.building.streetAddress}, ${system.building.city}, ${system.building.state}`}
         description={
           section === "responsibilities"
             ? "Confirm who performs each service. These assignments control work queues but do not change legal requirements."
@@ -117,7 +117,7 @@ export default async function EditCustomerTowerPage({
         }
         actions={
           <Link className="btn" href={returnTo ?? `/systems/${system.id}`}>
-            Cancel
+            {returnLabel ? `Back to ${returnLabel}` : "Cancel"}
           </Link>
         }
       />

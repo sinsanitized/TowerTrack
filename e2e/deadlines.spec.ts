@@ -32,7 +32,7 @@ test("deadline register shows address, tower, work, and deadline", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1536, height: 900 });
-  await page.getByRole("link", { name: "Deadline register" }).click();
+  await page.getByRole("link", { name: "Deadlines" }).click();
   await expect(page.getByText(/deadlines? · \d+ towers?/)).toBeVisible();
   await expect(page.getByRole("table")).toHaveCount(0);
   const register = page.getByRole("region", { name: "Deadlines" });
@@ -48,6 +48,8 @@ test("deadline register shows address, tower, work, and deadline", async ({
   await expect(
     register.getByText("Deadline", { exact: true }).first(),
   ).toBeVisible();
+  await expect(register.getByText(/^Recommended: /).first()).toBeVisible();
+  await expect(register.getByText(/working days?/).first()).toBeVisible();
   await expect(register.getByRole("link").first()).toHaveAttribute(
     "href",
     /^\/systems\//,
@@ -57,9 +59,7 @@ test("deadline register shows address, tower, work, and deadline", async ({
 test("smaller desktop keeps tower summaries readable", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto("/deadlines");
-  await expect(
-    page.getByRole("heading", { name: "Deadline register" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Deadlines" })).toBeVisible();
   const firstDeadline = page
     .getByRole("region", { name: "Deadlines" })
     .getByRole("link")
@@ -74,7 +74,7 @@ test("smaller desktop keeps tower summaries readable", async ({ page }) => {
 test("due-date and work-type filters narrow displayed rows", async ({
   page,
 }) => {
-  await page.getByRole("link", { name: "Deadline register" }).click();
+  await page.getByRole("link", { name: "Deadlines" }).click();
   await page.getByText("Filter deadlines", { exact: true }).click();
   await expect(
     page.getByRole("navigation", {
@@ -178,7 +178,15 @@ test("mobile keeps reference metadata readable without adding columns", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/deadlines");
+  await page.getByText("Menu", { exact: true }).click();
+  const navigation = page.getByRole("navigation", {
+    name: "Mobile navigation",
+  });
+  await navigation
+    .getByRole("link", { name: "Deadlines", exact: true })
+    .click();
+  await expect(page).toHaveURL("/deadlines");
+  await expect(navigation).toBeHidden();
   const firstDeadline = page
     .getByRole("region", { name: "Deadlines" })
     .getByRole("link")

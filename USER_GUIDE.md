@@ -22,7 +22,7 @@ date.
   work is finished.
 - **Towers** shows each tower's requirements, operating details, and history.
 - **All records** lists saved compliance events and corrections.
-- **Deadline register** shows due dates across towers. Filter when you need a
+- **Deadlines** shows due dates across towers. Filter when you need a
   shorter list.
 - **Sample results** shows results awaiting entry and completed results.
 - **Customers** and **Settings** are for authorized setup and administration.

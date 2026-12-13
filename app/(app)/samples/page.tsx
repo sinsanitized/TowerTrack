@@ -89,7 +89,6 @@ export default async function SamplesPage({
     10,
   );
   const pageSize = 15;
-  const sampleReturnTo = `/samples?status=${filter}${search ? `&q=${encodeURIComponent(search)}` : ""}`;
   const baseSystemWhere: Prisma.CoolingTowerSystemWhereInput = {
     AND: [
       {
@@ -199,11 +198,13 @@ export default async function SamplesPage({
     return `/samples?${params}`;
   };
 
+  const sampleReturnTo = pageHref(page);
+
   return (
     <>
       <PageHeader
         eyebrow="Sample follow-up"
-        title="Samples"
+        title="Sample results"
         description="Resolve missing Legionella results first, then review completed sample records."
       />
       {workflowNotice && (
@@ -211,7 +212,10 @@ export default async function SamplesPage({
           className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-950"
           role="status"
         >
-          {workflowNotice} Continue with the next sample below.
+          {workflowNotice}
+          {visibleSamples.length > 0 && filter === "RESULTS_NEEDED"
+            ? " Continue with the next sample below."
+            : null}
         </div>
       )}
       <section
@@ -309,7 +313,10 @@ export default async function SamplesPage({
                     `/systems/${sample.coolingTowerSystemId}/edit?focus=laboratoryResultResponsibility#service-responsibilities`,
                     sampleReturnTo,
                   )
-                : `/systems/${sample.coolingTowerSystemId}?view=history`;
+                : withReturnPath(
+                    `/systems/${sample.coolingTowerSystemId}?view=history`,
+                    sampleReturnTo,
+                  );
           const primaryLabel =
             state === "ACTION_NEEDED"
               ? "Enter laboratory result"

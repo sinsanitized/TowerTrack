@@ -3,6 +3,7 @@ import {
   safeReturnPath,
   withReturnPath,
   withWorkflowNotice,
+  withWorkflowParams,
 } from "@/lib/workflow-context";
 
 describe("workflow return context", () => {
@@ -30,5 +31,16 @@ describe("workflow return context", () => {
     expect(withWorkflowNotice("/deadlines?window=this-week", "Saved")).toBe(
       "/deadlines?window=this-week&workflowNotice=Saved",
     );
+  });
+  it("updates list context before the destination anchor", () => {
+    expect(
+      withWorkflowParams("/calendar?month=2026-07&job=old#jobs", {
+        job: "current",
+        workflowNotice: "Saved",
+      }),
+    ).toBe("/calendar?month=2026-07&job=current&workflowNotice=Saved#jobs");
+    expect(
+      withWorkflowNotice("/systems/id?view=history#regulatory-events", "Saved"),
+    ).toBe("/systems/id?view=history&workflowNotice=Saved#regulatory-events");
   });
 });

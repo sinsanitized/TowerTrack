@@ -6,7 +6,7 @@ const choices = [
   {
     value: "OUR_COMPANY",
     label: "Our company manages Legionella",
-    description: "Show this work in our Action Center and deadlines.",
+    description: "Show this work on Today and in Deadlines.",
   },
   {
     value: "CUSTOMER",
@@ -52,7 +52,7 @@ export function LegionellaResponsibilityFields() {
         <span className="mt-1 block text-sm text-slate-600">
           {choices.find((choice) => choice.value === responsibility)
             ?.description ??
-            "This determines whether the work appears in your Action Center."}
+            "Choose who collects the samples and follows up on this work."}
         </span>
       </label>
       {responsibility === "OTHER_VENDOR" && (

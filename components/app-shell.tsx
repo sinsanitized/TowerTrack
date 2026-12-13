@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useRef } from "react";
 import {
   Building2,
   CalendarDays,
   CalendarRange,
   History,
-  FlaskConical,
+  TestTube,
   LayoutDashboard,
   LogOut,
   Map,
@@ -20,18 +21,74 @@ import { GlobalSearch } from "@/components/global-search";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ComplianceTodayProvider } from "@/components/compliance-date";
 
-const primaryNav = [
-  ["Today", "/", LayoutDashboard],
-  ["Calendar", "/calendar", CalendarDays],
-  ["Towers", "/towers", Building2],
-  ["All records", "/history", History],
+const navigationGroups = [
+  {
+    label: "Daily work",
+    links: [
+      ["Today", "/", LayoutDashboard],
+      ["Deadlines", "/deadlines", CalendarRange],
+      ["Sample results", "/samples", TestTube],
+      ["Calendar", "/calendar", CalendarDays],
+    ],
+  },
+  {
+    label: "Towers and records",
+    links: [
+      ["Towers", "/towers", Building2],
+      ["All records", "/history", History],
+    ],
+  },
+  {
+    label: "Setup",
+    links: [
+      ["Customers", "/customers", Building2],
+      ["Settings", "/admin", Settings],
+    ],
+  },
 ] as const;
-const moreNav = [
-  ["Deadline register", "/deadlines", CalendarRange],
-  ["Sample results", "/samples", FlaskConical],
-  ["Customers", "/customers", Building2],
-  ["Settings", "/admin", Settings],
-] as const;
+
+function NavigationGroups({
+  pathname,
+  activeHref,
+  canOpenSettings,
+  onNavigate,
+}: {
+  pathname: string;
+  activeHref: string;
+  canOpenSettings: boolean;
+  onNavigate?: () => void;
+}) {
+  return navigationGroups.map(({ label, links }) => (
+    <div
+      key={label}
+      role="group"
+      aria-label={label}
+      className="space-y-1 border-t border-white/15 pt-2 first:border-t-0 first:pt-0"
+    >
+      <div className="px-3 py-1 text-xs font-bold text-white/80">{label}</div>
+      {links
+        .filter(([, href]) => href !== "/admin" || canOpenSettings)
+        .map(([name, href, Icon]) => {
+          const active = activeHref === href;
+          return (
+            <Link
+              key={href}
+              href={href}
+              aria-current={
+                active ? (pathname === href ? "page" : "location") : undefined
+              }
+              onNavigate={onNavigate}
+              className={`flex min-h-11 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-bold ${active ? "bg-white/15 text-white ring-1 ring-inset ring-white/35" : "text-white/80 hover:bg-white/10 hover:text-white"}`}
+            >
+              <Icon className="shrink-0" size={18} aria-hidden />
+              {name}
+            </Link>
+          );
+        })}
+    </div>
+  ));
+}
+
 export function AppShell({
   children,
   user,
@@ -42,27 +99,52 @@ export function AppShell({
   fixedToday?: string;
 }) {
   const pathname = usePathname();
-  const visibleMoreNav = moreNav.filter(
-    ([name]) =>
-      name !== "Settings" ||
-      ["ADMIN", "OPERATIONS_MANAGER"].includes(user.role),
-  );
-  const breadcrumb = pathname.startsWith("/systems/")
-    ? [
-        ["Towers", "/towers"],
-        ["Tower details", pathname],
-      ]
-    : pathname.startsWith("/customers/")
-      ? [
-          ["Customers", "/customers"],
-          ["Customer details", pathname],
-        ]
-      : [];
+  const canOpenSettings = user.role === "ADMIN";
+  const mobileMenu = useRef<HTMLDetailsElement>(null);
+  const [, section, , detail] = pathname.split("/");
+  const activeHref =
+    section === "systems"
+      ? "/towers"
+      : section === "visits"
+        ? "/calendar"
+        : section === "work"
+          ? "/"
+          : `/${section}`;
+  const breadcrumb =
+    section === "systems"
+      ? {
+          label: "Towers",
+          href: "/towers",
+          current:
+            detail === "edit"
+              ? "Edit tower"
+              : detail === "events"
+                ? "Tower record"
+                : "Tower workspace",
+        }
+      : section === "customers" && pathname !== "/customers"
+        ? { label: "Customers", href: "/customers", current: "Customer setup" }
+        : section === "admin" && pathname !== "/admin"
+          ? {
+              label: "Settings",
+              href: "/admin",
+              current: "Legacy Excel import",
+            }
+          : null;
+
+  function closeMobileMenu() {
+    if (mobileMenu.current) mobileMenu.current.open = false;
+  }
+
   return (
     <div className="min-h-screen lg:grid lg:grid-cols-[238px_1fr]">
       <aside className="bg-[var(--nav)] text-white lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto">
         <div className="flex min-h-16 items-center justify-between gap-3 px-4 py-3 lg:block lg:p-5">
-          <Link href="/" className="flex items-center gap-3 text-xl font-black">
+          <Link
+            href="/"
+            onNavigate={closeMobileMenu}
+            className="flex items-center gap-3 text-xl font-black"
+          >
             <span className="grid size-10 place-items-center rounded-xl bg-[#bae6fd] text-[#0c4a6e]">
               <Map size={22} />
             </span>
@@ -71,43 +153,19 @@ export function AppShell({
           <span className="hidden rounded bg-white/10 px-2 py-1 text-[10px] font-bold uppercase lg:mt-4 lg:inline-flex">
             Fictional demo
           </span>
-          <details className="group relative lg:hidden">
+          <details ref={mobileMenu} className="group relative lg:hidden">
             <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-3 font-bold hover:bg-white/15">
               <Menu size={21} aria-hidden />
               <span>Menu</span>
             </summary>
-            <div className="absolute right-0 top-[calc(100%+.5rem)] z-50 w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-white/15 bg-[var(--nav)] p-2 shadow-2xl">
-              <nav aria-label="Mobile navigation" className="space-y-1">
-                {primaryNav.map(([name, href, Icon]) => (
-                  <Link
-                    key={href}
-                    href={href}
-                    aria-current={
-                      pathname === href ||
-                      (href !== "/" && pathname.startsWith(href))
-                        ? "page"
-                        : undefined
-                    }
-                    className={`flex min-h-11 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-bold ${pathname === href || (href !== "/" && pathname.startsWith(href)) ? "bg-white/15 text-white" : "text-white/80 hover:bg-white/10 hover:text-white"}`}
-                  >
-                    <Icon className="shrink-0" size={18} aria-hidden />
-                    {name}
-                  </Link>
-                ))}
-                <div className="my-2 border-t border-white/10" />
-                <div className="px-3 pb-1 text-[10px] font-black uppercase tracking-wider text-white/60">
-                  More tools
-                </div>
-                {visibleMoreNav.map(([name, href, Icon]) => (
-                  <Link
-                    key={href}
-                    href={href}
-                    className="flex min-h-11 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-bold text-white/80 hover:bg-white/10 hover:text-white"
-                  >
-                    <Icon className="shrink-0" size={18} aria-hidden />
-                    {name}
-                  </Link>
-                ))}
+            <div className="absolute right-0 top-[calc(100%+.5rem)] z-50 max-h-[calc(100dvh-5rem)] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-xl border border-white/15 bg-[var(--nav)] p-2 shadow-2xl">
+              <nav aria-label="Mobile navigation" className="space-y-2">
+                <NavigationGroups
+                  pathname={pathname}
+                  activeHref={activeHref}
+                  canOpenSettings={canOpenSettings}
+                  onNavigate={closeMobileMenu}
+                />
               </nav>
               <div className="mt-2 border-t border-white/10 p-3">
                 <div className="text-sm font-bold">{user.name}</div>
@@ -126,42 +184,13 @@ export function AppShell({
         </div>
         <nav
           aria-label="Primary navigation"
-          className="hidden px-3 pb-3 lg:block lg:space-y-1"
+          className="hidden space-y-2 px-3 pb-3 lg:block"
         >
-          {primaryNav.map(([name, href, Icon]) => (
-            <Link
-              key={href}
-              href={href}
-              aria-current={
-                pathname === href || (href !== "/" && pathname.startsWith(href))
-                  ? "page"
-                  : undefined
-              }
-              className={`flex min-w-max items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-bold ${pathname === href || (href !== "/" && pathname.startsWith(href)) ? "bg-white/15 text-white" : "text-white/80 hover:bg-white/10 hover:text-white"}`}
-            >
-              <Icon className="shrink-0" size={18} aria-hidden />
-              {name}
-            </Link>
-          ))}
-          <div className="my-3 border-t border-white/15" />
-          <div className="px-3 pb-1 text-[10px] font-black uppercase tracking-wider text-white/60">
-            Manage &amp; reports
-          </div>
-          {visibleMoreNav.map(([name, href, Icon]) => (
-            <Link
-              key={href}
-              href={href}
-              aria-current={
-                pathname === href || pathname.startsWith(`${href}/`)
-                  ? "page"
-                  : undefined
-              }
-              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-bold ${pathname === href || pathname.startsWith(`${href}/`) ? "bg-white/15 text-white" : "text-white/75 hover:bg-white/10 hover:text-white"}`}
-            >
-              <Icon size={17} aria-hidden />
-              {name}
-            </Link>
-          ))}
+          <NavigationGroups
+            pathname={pathname}
+            activeHref={activeHref}
+            canOpenSettings={canOpenSettings}
+          />
         </nav>
         <div className="hidden border-t border-white/10 p-5 lg:block">
           <div className="text-sm font-bold">{user.name}</div>
@@ -187,18 +216,16 @@ export function AppShell({
           <ThemeToggle />
         </header>
         <ComplianceTodayProvider fixedToday={fixedToday}>
-          {breadcrumb.length > 0 && (
+          {breadcrumb && (
             <nav
               aria-label="Breadcrumb"
               className="border-b border-slate-200 bg-slate-50 px-5 py-2 text-xs font-bold text-slate-600 lg:px-8"
             >
-              <Link href="/">Today</Link>
-              {breadcrumb.map(([label, href]) => (
-                <span key={label}>
-                  {" "}
-                  <span aria-hidden>›</span> <Link href={href}>{label}</Link>
-                </span>
-              ))}
+              <Link href={breadcrumb.href}>{breadcrumb.label}</Link>
+              <span className="mx-2" aria-hidden>
+                ›
+              </span>
+              <span aria-current="page">{breadcrumb.current}</span>
             </nav>
           )}
           <div className="mx-auto w-full max-w-[1440px] p-4 sm:p-5 lg:p-8">

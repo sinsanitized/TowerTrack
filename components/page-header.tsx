@@ -3,11 +3,13 @@ export function PageHeader({
   title,
   description,
   actions,
+  context,
 }: {
   eyebrow?: string;
   title: string;
   description: string;
   actions?: React.ReactNode;
+  context?: string;
 }) {
   return (
     <header className="mb-5 flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-end sm:justify-between">
@@ -18,6 +20,7 @@ export function PageHeader({
         <h1 className="text-2xl font-black leading-tight tracking-tight sm:text-3xl">
           {title}
         </h1>
+        {context && <p className="mt-1 font-bold text-slate-900">{context}</p>}
         <p className="mt-1 max-w-3xl text-sm text-slate-600 sm:text-base">
           {description}
         </p>
