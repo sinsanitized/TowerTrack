@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { addDays, asUtc } from "../lib/date";
@@ -5,7 +6,13 @@ import { addDays, asUtc } from "../lib/date";
 // Run with tsx against a migrated and seeded, disposable PostgreSQL database.
 // Set PERF_FIXTURE_ID from a previous run to reuse its synthetic records.
 const url = process.env.DATABASE_URL;
-if (!url || new URL(url).pathname !== "/towertrack_perf_test")
+const database = url ? new URL(url) : null;
+if (
+  !database ||
+  database.pathname !== "/towertrack_perf_test" ||
+  !["localhost", "127.0.0.1", "[::1]"].includes(database.hostname) ||
+  database.searchParams.has("host")
+)
   throw new Error("Use a disposable database named towertrack_perf_test.");
 
 const today = "2026-07-13";
@@ -17,8 +24,14 @@ db.$on("query", () => queries++);
 async function fixture() {
   const organizationId = `perf-${randomUUID()}`;
   const userId = `${organizationId}-user`;
-  const customerId = `${organizationId}-customer`;
-  const buildingId = `${organizationId}-building`;
+  const customerIds = Array.from(
+    { length: 10 },
+    (_, i) => `${organizationId}-customer-${i}`,
+  );
+  const buildingIds = Array.from(
+    { length: 50 },
+    (_, i) => `${organizationId}-building-${i}`,
+  );
   const towerIds = Array.from(
     { length: 1000 },
     (_, i) => `${organizationId}-${i}`,
@@ -36,25 +49,25 @@ async function fixture() {
       active: false,
     },
   });
-  await db.customer.create({
-    data: {
-      id: customerId,
+  await db.customer.createMany({
+    data: customerIds.map((id, i) => ({
+      id,
       organizationId,
-      name: "Synthetic customer",
-      accountNumber: organizationId,
-    },
+      name: `Synthetic customer ${i + 1}`,
+      accountNumber: id,
+    })),
   });
-  await db.building.create({
-    data: {
-      id: buildingId,
-      customerId,
-      buildingName: "Synthetic building",
-      streetAddress: "1 Synthetic Way",
+  await db.building.createMany({
+    data: buildingIds.map((id, i) => ({
+      id,
+      customerId: customerIds[Math.floor(i / 5)],
+      buildingName: `Synthetic building ${i + 1}`,
+      streetAddress: `${i + 1} Synthetic Way`,
       city: "New York",
       state: "NY",
       postalCode: "10001",
       routeZone: "Benchmark",
-    },
+    })),
   });
   const [nys, nyc] = await Promise.all([
     db.ruleProfile.findUniqueOrThrow({ where: { id: "nys-only" } }),
@@ -65,7 +78,7 @@ async function fixture() {
       const profile = i % 2 ? nyc : nys;
       return {
         id,
-        buildingId,
+        buildingId: buildingIds[Math.floor(i / 20)],
         internalJobNumber: id,
         systemName: `Tower ${i + 1}`,
         jurisdictionId: profile.jurisdictionId!,
@@ -163,13 +176,17 @@ async function measureTransaction(
 
 async function main() {
   const [
-    { complianceDashboardRows },
+    { complianceDashboardRows, planningRows },
     { buildTowerDeadlineRows, filterTowerDeadlineRows },
     { lockSystemCompliance, rebuildSystemComplianceProjections },
+    { searchTowers },
+    { analyzeLegacyWorkbook },
   ] = await Promise.all([
     import("../lib/queries"),
     import("../lib/deadline-view"),
     import("../lib/obligation-projections"),
+    import("../lib/tower-search"),
+    import("../lib/legacy-import/parser"),
   ]);
   const existing = process.env.PERF_FIXTURE_ID;
   const { organizationId, towerIds, userId } = existing
@@ -194,6 +211,10 @@ async function main() {
       systemIds: towerIds.slice(0, count),
     };
     await measure(
+      `planning ${count}`,
+      async () => (await planningRows(scope)).length,
+    );
+    await measure(
       `dashboard ${count}`,
       async () => (await complianceDashboardRows(scope)).length,
     );
@@ -217,6 +238,24 @@ async function main() {
     );
   }
   const systemId = towerIds[0];
+  await measure(
+    "single tower dashboard data",
+    async () =>
+      (await complianceDashboardRows({ organizationId, today, systemId }))
+        .length,
+  );
+  await measure(
+    "global search 1000",
+    async () => (await searchTowers(organizationId, ["Tower", "10"])).length,
+  );
+  const workbook = await readFile(
+    "tests/fixtures/legacy-import-sanitized.xlsx",
+  );
+  await measure(
+    "legacy workbook parse",
+    async () =>
+      (await analyzeLegacyWorkbook(workbook, "benchmark.xlsx")).rows.length,
+  );
   await measureTransaction("rebuild 78 events", (tx) =>
     rebuildSystemComplianceProjections(tx, systemId, today),
   );
@@ -241,6 +280,37 @@ async function main() {
     });
     await rebuildSystemComplianceProjections(tx, systemId, today);
   });
+  await measureTransaction("correct sample + audit + rebuild", async (tx) => {
+    await lockSystemCompliance(tx, systemId);
+    const original = await tx.serviceEvent.update({
+      where: { id: `${systemId}-event-0` },
+      data: { status: "CORRECTED" },
+    });
+    const replacement = await tx.serviceEvent.create({
+      data: {
+        coolingTowerSystemId: systemId,
+        recordedById: userId,
+        eventType: original.eventType,
+        eventDate: asUtc(addDays(today, -6)),
+        correctedFromEventId: original.id,
+      },
+    });
+    await tx.auditLog.create({
+      data: {
+        entityType: "ServiceEvent",
+        entityId: original.id,
+        action: "CORRECTED",
+        reason: "Synthetic benchmark",
+        changedById: userId,
+        relatedReplacementId: replacement.id,
+      },
+    });
+    await rebuildSystemComplianceProjections(tx, systemId, today);
+  });
+  const [{ connections }] = await db.$queryRaw<Array<{ connections: number }>>`
+    SELECT count(*)::integer AS connections FROM pg_stat_activity WHERE datname = current_database()
+  `;
+  console.log(JSON.stringify({ connectionsAfterRun: connections }));
 }
 
 main()

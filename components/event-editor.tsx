@@ -6,7 +6,7 @@ import { AlertTriangle, Save } from "lucide-react";
 import {
   correctServiceEventAction,
   voidServiceEventAction,
-} from "@/app/actions/service-events";
+} from "@/app/actions/service-event-history";
 import { ComplianceDate, ComplianceWindow } from "@/components/compliance-date";
 import { LegionellaResultInput } from "@/components/legionella-result-input";
 import {

@@ -19,10 +19,14 @@ async function main() {
       "INITIAL_ADMIN_EMAIL and INITIAL_ADMIN_PASSWORD are required for a new production database.",
     );
   }
-  if (password.length < 12) {
+  if (
+    password.length < 12 ||
+    bcrypt.truncates(password) ||
+    password === "replace-with-a-strong-unique-password"
+  ) {
     await db.$disconnect();
     throw new Error(
-      "INITIAL_ADMIN_PASSWORD must contain at least 12 characters.",
+      "Set a unique INITIAL_ADMIN_PASSWORD with at least 12 characters and at most 72 UTF-8 bytes.",
     );
   }
 

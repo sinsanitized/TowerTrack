@@ -18,7 +18,8 @@ date.
 ## Find work or records
 
 - **Today** shows what needs attention now.
-- **Calendar** shows planned cleaning jobs. Record actual completion when the
+- **Calendar** shows planned and recorded visits. Open a date to see the
+  address, tower, activity, and status. Record actual completion when the
   work is finished.
 - **Towers** shows each tower's requirements, operating details, and history.
 - **All records** lists saved compliance events and corrections.

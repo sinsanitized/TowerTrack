@@ -1,13 +1,13 @@
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --no-audit --no-fund
 
 FROM deps AS builder
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
-RUN npx prisma generate && npm run build
+RUN npm run build && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM node:22-alpine AS runner
 WORKDIR /app
@@ -23,6 +23,8 @@ COPY --from=builder /app/lib ./lib
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
 COPY --from=builder /app/package.json ./package.json
 COPY docker-entrypoint.sh /usr/local/bin/towertrack-entrypoint
-RUN chmod +x /usr/local/bin/towertrack-entrypoint
+RUN chmod 755 /usr/local/bin/towertrack-entrypoint && mkdir -p /app/uploads /app/.next/cache \
+    && chown node:node /app/uploads /app/.next/cache
+USER node
 EXPOSE 3000
 ENTRYPOINT ["/sbin/tini","--","towertrack-entrypoint"]

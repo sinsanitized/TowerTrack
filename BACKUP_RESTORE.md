@@ -28,7 +28,8 @@ The Compose backup service:
 - writes to a `.partial` file until `pg_dump` succeeds;
 - validates the PostgreSQL archive catalog and minimum size;
 - writes a SHA-256 checksum and JSON manifest;
-- records expected core-table counts and an uploads inventory in the manifest;
+- derives expected core-table counts from the exact archive and records the
+  uploads inventory in the manifest;
 - snapshots the dump and uploads volume to encrypted Restic storage when set;
 - retains 35 daily and 12 monthly off-site snapshots by default;
 - publishes a `latest-success` marker only after every required step succeeds;
@@ -81,8 +82,13 @@ production path.
    AWS credentials-file format shown below. Keep both in the deployment secret
    store and separately from the repository. Losing the Restic password makes
    the backup unreadable.
-5. Grant the backup storage identity permission to create objects but restrict
-   deletion and retention-policy changes.
+5. Choose a retention owner. With `BACKUP_RUN_RETENTION=true` (the default),
+   the backup identity needs permission to expire snapshot metadata and, when
+   pruning is enabled, delete expired packs. For a restricted writer, set
+   `BACKUP_RUN_RETENTION=false` and use a separate operator identity to run the
+   same retention policy. Grant the writer the repository read, write and lock
+   permissions Restic needs. Keep bucket policy and lifecycle changes restricted
+   to the storage administrator.
 6. Configure `BACKUP_ALERT_WEBHOOK` or monitor the Compose health state with the
    infrastructure alerting system.
 7. Export the deployment settings for the readiness script and run the static
@@ -111,8 +117,8 @@ aws_access_key_id = ...
 aws_secret_access_key = ...
 ```
 
-When Object Lock prevents Restic from pruning expired packs, set
-`BACKUP_PRUNE_AFTER_RETENTION=false` and manage physical-object expiration with
+When Object Lock prevents deleting expired packs but allows expiring snapshot
+metadata, set `BACKUP_PRUNE_AFTER_RETENTION=false` and manage physical-object expiration with
 the bucket lifecycle policy. Continue retaining Restic snapshot metadata under
 the configured daily and monthly policy.
 
@@ -226,4 +232,10 @@ restic dump SNAPSHOT_ID /database.tar | tar -xf - -C /empty/staging/database
 Record each drill's backup timestamp, checksum, selected recovery point,
 operator, start and finish times, restored row counts, upload verification,
 actual RPO/RTO, defects, and corrective actions. Production launch requires one
-successful full drill within the preceding 30 days.
+successful full drill within the preceding 30 days. Assign the drill and alert
+checks to a named operator in the [production checklist](docs/PRODUCTION_READINESS.md).
+
+## Incident response
+
+Use the [production incident runbook](docs/INCIDENT_RUNBOOK.md) for outages,
+backup alerts, migration failures and recovery cutovers.

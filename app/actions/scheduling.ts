@@ -7,8 +7,12 @@ import { z } from "zod";
 import { requireRole } from "@/lib/auth";
 import { asUtc, dateOnly, todayDateOnly } from "@/lib/date";
 import { db } from "@/lib/db";
+import { lockCleaningJob } from "@/lib/cleaning-job-write";
 import { cleaningGapMessage, shiftCleaningDate } from "@/lib/cleaning-schedule";
-import { rebuildSystemComplianceProjections } from "@/lib/obligation-projections";
+import {
+  lockSystemCompliance,
+  rebuildSystemComplianceProjections,
+} from "@/lib/obligation-projections";
 
 import { safeReturnPath, withWorkflowParams } from "@/lib/workflow-context";
 
@@ -106,6 +110,8 @@ export async function createCleaningJobAction(formData: FormData) {
   }
 
   const job = await db.$transaction(async (tx) => {
+    for (const towerId of [...requested].sort())
+      await lockSystemCompliance(tx, towerId);
     const addVisit = await tx.visit.create({
       data: {
         buildingId: building.id,
@@ -206,34 +212,28 @@ export async function updateCleaningJobAction(formData: FormData) {
         String(formData.get("assignedTechnicianId") || "") || undefined,
       notes: String(formData.get("notes") || "") || undefined,
     });
-  const job = await db.cleaningJob.findFirstOrThrow({
-    where: {
-      id: parsed.jobId,
-      building: { customer: { organizationId: user.organizationId } },
-    },
-    include: { addVisit: true, cleaningVisit: true },
-  });
-  let cleaningDate = parsed.cleaningDate;
-  if (
-    parsed.shiftCleaning === "yes" &&
-    parsed.addDate !== dateOnly(job.addVisit.scheduledDate)
-  )
-    cleaningDate = shiftCleaningDate(
-      dateOnly(job.addVisit.scheduledDate),
-      parsed.addDate,
-      dateOnly(job.cleaningVisit.scheduledDate),
-    );
-  const technicianId = parsed.assignedTechnicianId || null;
-  if (technicianId)
-    await db.user.findFirstOrThrow({
-      where: {
-        id: technicianId,
-        organizationId: user.organizationId,
-        active: true,
-        role: { in: [UserRole.TECHNICIAN, UserRole.OPERATIONS_MANAGER] },
-      },
-    });
   await db.$transaction(async (tx) => {
+    const job = await lockCleaningJob(tx, parsed.jobId, user.organizationId);
+    let cleaningDate = parsed.cleaningDate;
+    if (
+      parsed.shiftCleaning === "yes" &&
+      parsed.addDate !== dateOnly(job.addVisit.scheduledDate)
+    )
+      cleaningDate = shiftCleaningDate(
+        dateOnly(job.addVisit.scheduledDate),
+        parsed.addDate,
+        dateOnly(job.cleaningVisit.scheduledDate),
+      );
+    const technicianId = parsed.assignedTechnicianId || null;
+    if (technicianId)
+      await tx.user.findFirstOrThrow({
+        where: {
+          id: technicianId,
+          organizationId: user.organizationId,
+          active: true,
+          role: { in: [UserRole.TECHNICIAN, UserRole.OPERATIONS_MANAGER] },
+        },
+      });
     await tx.visit.update({
       where: { id: job.addVisitId },
       data: {
@@ -286,9 +286,11 @@ export async function updateCleaningJobAction(formData: FormData) {
       },
     });
   });
-  scheduleRefresh(job.id);
+  scheduleRefresh(parsed.jobId);
   redirect(
-    calendarReturn(formData, job.id, "Schedule updated.", { updated: "1" }),
+    calendarReturn(formData, parsed.jobId, "Schedule updated.", {
+      updated: "1",
+    }),
   );
 }
 
@@ -309,18 +311,11 @@ export async function completeAddVisitAction(formData: FormData) {
     throw new Error(
       "Actual chemical addition cannot be recorded in the future.",
     );
-  const job = await db.cleaningJob.findFirstOrThrow({
-    where: {
-      id: parsed.jobId,
-      building: { customer: { organizationId: user.organizationId } },
-    },
-    include: { addVisit: true },
-  });
-  if (job.addVisit.status === VisitStatus.COMPLETED) {
-    scheduleRefresh(job.id);
-    redirect(calendarReturn(formData, job.id));
-  }
-  await db.$transaction(async (tx) => {
+  const saved = await db.$transaction(async (tx) => {
+    const job = await lockCleaningJob(tx, parsed.jobId, user.organizationId);
+    if (job.addVisit.status === VisitStatus.COMPLETED) return false;
+    if (job.addVisit.status === VisitStatus.CANCELLED || job.addVisit.deletedAt)
+      throw new Error("A cancelled chemical addition cannot be recorded.");
     await tx.visit.update({
       where: { id: job.addVisitId },
       data: {
@@ -347,9 +342,16 @@ export async function completeAddVisitAction(formData: FormData) {
         newValue: { performedDate: parsed.completionDate },
       },
     });
+    return true;
   });
-  scheduleRefresh(job.id);
-  redirect(calendarReturn(formData, job.id, "Chemical addition saved."));
+  scheduleRefresh(parsed.jobId);
+  redirect(
+    calendarReturn(
+      formData,
+      parsed.jobId,
+      saved ? "Chemical addition saved." : undefined,
+    ),
+  );
 }
 
 export async function completeCleaningTowersAction(formData: FormData) {
@@ -373,25 +375,63 @@ export async function completeCleaningTowersAction(formData: FormData) {
   if (parsed.completionDate > todayDateOnly())
     throw new Error("Actual cleaning cannot be recorded in the future.");
 
-  const targets = await db.cleaningJobTower.findMany({
-    where: {
-      cleaningJobId: parsed.jobId,
-      coolingTowerSystemId: { in: parsed.systemIds },
-      cleaningJob: {
-        building: { customer: { organizationId: user.organizationId } },
-      },
-    },
-    include: { cleaningJob: true },
-  });
-  if (targets.length !== new Set(parsed.systemIds).size)
-    throw new Error("Every selected tower must belong to this cleaning job.");
-  if (targets.some((target) => target.completedByServiceEventId))
-    throw new Error(
-      "One or more selected towers already has a cleaning record.",
-    );
+  await recordCleaningTowers(user, parsed);
 
+  scheduleRefresh(parsed.jobId);
+  for (const systemId of parsed.systemIds)
+    revalidatePath(`/systems/${systemId}`);
+  redirect(
+    calendarReturn(formData, parsed.jobId, "Cleaning record saved.", {
+      completed: "1",
+    }),
+  );
+}
+
+async function recordCleaningTowers(
+  user: { id: string; organizationId: string },
+  parsed: { jobId: string; systemIds: string[]; completionDate: string },
+) {
   await db.$transaction(async (tx) => {
+    const job = await lockCleaningJob(tx, parsed.jobId, user.organizationId);
+    const targets = await tx.cleaningJobTower.findMany({
+      where: {
+        cleaningJobId: job.id,
+        coolingTowerSystemId: { in: parsed.systemIds },
+      },
+      orderBy: { coolingTowerSystemId: "asc" },
+    });
+    if (targets.length !== new Set(parsed.systemIds).size)
+      throw new Error("Every selected tower must belong to this cleaning job.");
+    if (targets.every((target) => target.completedByServiceEventId)) return;
+    if (targets.some((target) => target.completedByServiceEventId))
+      throw new Error(
+        "One or more selected towers already has a cleaning record.",
+      );
+    if (
+      job.cleaningVisit.status === VisitStatus.CANCELLED ||
+      job.cleaningVisit.deletedAt
+    )
+      throw new Error("A cancelled cleaning visit cannot be recorded.");
+
+    for (const target of targets)
+      await lockSystemCompliance(tx, target.coolingTowerSystemId);
+
     for (const target of targets) {
+      const updated = await tx.visitActivity.updateMany({
+        where: {
+          visitId: job.cleaningVisitId,
+          coolingTowerSystemId: target.coolingTowerSystemId,
+          status: ActivityStatus.PLANNED,
+        },
+        data: {
+          status: ActivityStatus.COMPLETED,
+          performedDate: asUtc(parsed.completionDate),
+        },
+      });
+      if (updated.count !== 1)
+        throw new Error(
+          "The tower must have exactly one pending cleaning activity.",
+        );
       const event = await tx.serviceEvent.create({
         data: {
           coolingTowerSystemId: target.coolingTowerSystemId,
@@ -405,17 +445,6 @@ export async function completeCleaningTowersAction(formData: FormData) {
       await tx.cleaningJobTower.update({
         where: { id: target.id },
         data: { completedByServiceEventId: event.id },
-      });
-      await tx.visitActivity.updateMany({
-        where: {
-          visitId: target.cleaningJob.cleaningVisitId,
-          coolingTowerSystemId: target.coolingTowerSystemId,
-          status: ActivityStatus.PLANNED,
-        },
-        data: {
-          status: ActivityStatus.COMPLETED,
-          performedDate: asUtc(parsed.completionDate),
-        },
       });
       const projection = await rebuildSystemComplianceProjections(
         tx,
@@ -439,31 +468,27 @@ export async function completeCleaningTowersAction(formData: FormData) {
       });
     }
 
-    const cleaningVisitId = targets[0].cleaningJob.cleaningVisitId;
+    const cleaningVisitId = job.cleaningVisitId;
     const remaining = await tx.visitActivity.count({
       where: {
         visitId: cleaningVisitId,
         status: ActivityStatus.PLANNED,
       },
     });
-    if (remaining === 0)
+    if (remaining === 0) {
+      const latest = await tx.visitActivity.aggregate({
+        where: { visitId: cleaningVisitId, status: ActivityStatus.COMPLETED },
+        _max: { performedDate: true },
+      });
       await tx.visit.update({
         where: { id: cleaningVisitId },
         data: {
           status: VisitStatus.COMPLETED,
-          performedDate: asUtc(parsed.completionDate),
+          performedDate: latest._max.performedDate,
         },
       });
+    }
   });
-
-  scheduleRefresh(parsed.jobId);
-  for (const systemId of parsed.systemIds)
-    revalidatePath(`/systems/${systemId}`);
-  redirect(
-    calendarReturn(formData, parsed.jobId, "Cleaning record saved.", {
-      completed: "1",
-    }),
-  );
 }
 
 export async function completeCleaningTowerAction(formData: FormData) {
@@ -482,81 +507,7 @@ export async function completeCleaningTowerAction(formData: FormData) {
     .parse(Object.fromEntries(formData));
   if (parsed.completionDate > todayDateOnly())
     throw new Error("Actual cleaning cannot be recorded in the future.");
-  const target = await db.cleaningJobTower.findFirstOrThrow({
-    where: {
-      cleaningJobId: parsed.jobId,
-      coolingTowerSystemId: parsed.systemId,
-      cleaningJob: {
-        building: { customer: { organizationId: user.organizationId } },
-      },
-    },
-    include: { cleaningJob: true },
-  });
-  if (target.completedByServiceEventId) {
-    scheduleRefresh(parsed.jobId);
-    redirect(calendarReturn(formData, parsed.jobId));
-  }
-  await db.$transaction(async (tx) => {
-    const event = await tx.serviceEvent.create({
-      data: {
-        coolingTowerSystemId: parsed.systemId,
-        eventType: "CLEANING_COMPLETED",
-        eventDate: asUtc(parsed.completionDate),
-        details: { cleaningJobId: parsed.jobId },
-        notes: "Completed from linked cleaning schedule",
-        recordedById: user.id,
-      },
-    });
-    await tx.cleaningJobTower.update({
-      where: { id: target.id },
-      data: { completedByServiceEventId: event.id },
-    });
-    await tx.visitActivity.updateMany({
-      where: {
-        visitId: target.cleaningJob.cleaningVisitId,
-        coolingTowerSystemId: parsed.systemId,
-        status: ActivityStatus.PLANNED,
-      },
-      data: {
-        status: ActivityStatus.COMPLETED,
-        performedDate: asUtc(parsed.completionDate),
-      },
-    });
-    const remaining = await tx.visitActivity.count({
-      where: {
-        visitId: target.cleaningJob.cleaningVisitId,
-        status: ActivityStatus.PLANNED,
-      },
-    });
-    if (remaining === 0)
-      await tx.visit.update({
-        where: { id: target.cleaningJob.cleaningVisitId },
-        data: {
-          status: VisitStatus.COMPLETED,
-          performedDate: asUtc(parsed.completionDate),
-        },
-      });
-    const projection = await rebuildSystemComplianceProjections(
-      tx,
-      parsed.systemId,
-    );
-    await tx.auditLog.create({
-      data: {
-        entityType: "CleaningJobTower",
-        entityId: target.id,
-        action: "CLEANING_COMPLETED",
-        reason: "Recorded actual cleaning from linked cleaning job",
-        changedById: user.id,
-        newValue: {
-          cleaningJobId: parsed.jobId,
-          systemId: parsed.systemId,
-          completionDate: parsed.completionDate,
-          serviceEventId: event.id,
-          generated: projection,
-        },
-      },
-    });
-  });
+  await recordCleaningTowers(user, { ...parsed, systemIds: [parsed.systemId] });
   scheduleRefresh(parsed.jobId);
   revalidatePath(`/systems/${parsed.systemId}`);
   redirect(
@@ -575,45 +526,37 @@ export async function cancelCleaningJobAction(formData: FormData) {
       reason: z.string().trim().min(8).max(1000),
     })
     .parse(Object.fromEntries(formData));
-  const job = await db.cleaningJob.findFirstOrThrow({
-    where: {
-      id: parsed.jobId,
-      building: { customer: { organizationId: user.organizationId } },
-    },
-  });
-  const cancelAdd = parsed.cancel !== "CLEAN_ONLY";
-  const cancelClean = parsed.cancel !== "ADD_ONLY";
-  await db.$transaction(async (tx) => {
-    if (cancelAdd)
+  const cancelled = await db.$transaction(async (tx) => {
+    const job = await lockCleaningJob(tx, parsed.jobId, user.organizationId);
+    const visits = [
+      ...(parsed.cancel !== "CLEAN_ONLY" ? [job.addVisit] : []),
+      ...(parsed.cancel !== "ADD_ONLY" ? [job.cleaningVisit] : []),
+    ].filter(
+      (visit) =>
+        visit.status !== VisitStatus.COMPLETED &&
+        visit.status !== VisitStatus.CANCELLED &&
+        !visit.deletedAt,
+    );
+    if (!visits.length) return false;
+    for (const visit of visits) {
       await tx.visit.update({
-        where: { id: job.addVisitId },
+        where: { id: visit.id },
         data: {
           status: VisitStatus.CANCELLED,
           activities: {
             updateMany: {
-              where: {},
+              where: { status: ActivityStatus.PLANNED },
               data: { status: ActivityStatus.CANCELLED },
             },
           },
         },
       });
-    if (cancelClean)
-      await tx.visit.update({
-        where: { id: job.cleaningVisitId },
-        data: {
-          status: VisitStatus.CANCELLED,
-          activities: {
-            updateMany: {
-              where: {},
-              data: { status: ActivityStatus.CANCELLED },
-            },
-          },
-        },
+    }
+    if (parsed.cancel === "BOTH")
+      await tx.cleaningJob.update({
+        where: { id: job.id },
+        data: { cancelledAt: new Date() },
       });
-    await tx.cleaningJob.update({
-      where: { id: job.id },
-      data: { cancelledAt: parsed.cancel === "BOTH" ? new Date() : null },
-    });
     await tx.auditLog.create({
       data: {
         entityType: "CleaningJob",
@@ -621,12 +564,21 @@ export async function cancelCleaningJobAction(formData: FormData) {
         action: "VISIT_CANCELLED",
         reason: parsed.reason,
         changedById: user.id,
-        newValue: { cancelled: parsed.cancel },
+        newValue: {
+          cancelled: parsed.cancel,
+          visitIds: visits.map(({ id }) => id),
+        },
       },
     });
+    return true;
   });
-  scheduleRefresh(job.id);
+  scheduleRefresh(parsed.jobId);
   redirect(
-    calendarReturn(formData, job.id, "Visit cancelled.", { cancelled: "1" }),
+    calendarReturn(
+      formData,
+      parsed.jobId,
+      cancelled ? "Visit cancelled." : "No pending visits to cancel.",
+      cancelled ? { cancelled: "1" } : {},
+    ),
   );
 }

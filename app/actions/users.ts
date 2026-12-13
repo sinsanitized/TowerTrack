@@ -27,7 +27,13 @@ export async function createUserAction(formData: FormData) {
     .object({
       name: z.string().trim().min(2).max(120),
       email: z.string().trim().toLowerCase().email().max(254),
-      password: z.string().min(12).max(1024),
+      password: z
+        .string()
+        .min(12)
+        .refine(
+          (value) => !bcrypt.truncates(value),
+          "Use at most 72 UTF-8 bytes.",
+        ),
       role: z.enum(manageableUserRoles),
     })
     .parse(Object.fromEntries(formData));
@@ -163,7 +169,10 @@ export async function setUserActiveAction(formData: FormData) {
     }
     await tx.user.update({
       where: { id: account.id },
-      data: { active: parsed.active },
+      data: {
+        active: parsed.active,
+        ...(!parsed.active ? { sessionVersion: { increment: 1 } } : {}),
+      },
     });
     await tx.auditLog.create({
       data: {

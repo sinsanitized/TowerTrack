@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { PrismaClient } from "@prisma/client";
-import { asUtc, dateOnly } from "@/lib/date";
+import { PrismaClient, type Prisma } from "@prisma/client";
+import { addDays, asUtc, dateOnly } from "@/lib/date";
 import { db as integrationClient } from "@/lib/db";
-import { complianceDashboardRows } from "@/lib/queries";
+import { createAssignedRuleProfileVersion } from "@/lib/rule-profile-version";
+import { compareProjectionOnRestore } from "@/lib/projection-reconciliation";
+import { complianceDashboardRows, planningRows } from "@/lib/queries";
 import {
   lockSystemCompliance,
   rebuildSystemComplianceProjections,
@@ -221,6 +223,215 @@ integration.sequential("PostgreSQL compliance regressions", () => {
       obligationIds: [],
       schedulingWarning: expect.any(String),
     });
+  });
+
+  it("keeps unverified sampling evidence out of planning and dashboard status", async () => {
+    const { system, user, organization } = await createTower({
+      label: "unverified-baseline",
+      profileId: "nys-only",
+      configuration: "NYS_ONLY",
+    });
+    const scope = {
+      organizationId: organization.id,
+      systemId: system.id,
+      today: "2026-07-13",
+    };
+    const writeSample = (details?: Prisma.InputJsonObject) =>
+      db!.serviceEvent.create({
+        data: {
+          coolingTowerSystemId: system.id,
+          recordedById: user.id,
+          eventType: "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
+          eventDate: asUtc("2026-07-13"),
+          details,
+        },
+      });
+    await writeSample({
+      source: "LEGACY_EXCEL",
+      verificationStatus: "UNVERIFIED",
+    });
+    const [missing] = await complianceDashboardRows(scope);
+    expect(missing.complianceHealth.label).toBe("Baseline required");
+    const [plan] = await planningRows(scope);
+    expect(plan.lastSample).toBeNull();
+    expect(plan.status.label).toBe("Baseline required");
+
+    await writeSample();
+    const [current] = await complianceDashboardRows(scope);
+    expect(current.complianceHealth.label).not.toBe("Baseline required");
+    expect((await planningRows(scope))[0].lastSample).toBe("2026-07-13");
+    await db!.serviceEvent.createMany({
+      data: [
+        {
+          eventType: "CLEANING_COMPLETED" as const,
+          eventDate: asUtc("2026-07-10"),
+        },
+        {
+          eventType: "STARTUP_CLEANING_DISINFECTION" as const,
+          eventDate: asUtc("2026-07-11"),
+        },
+        {
+          eventType: "FULL_REMEDIATION" as const,
+          eventDate: asUtc("2026-07-13"),
+          details: { source: "LEGACY_EXCEL", verificationStatus: "UNVERIFIED" },
+        },
+      ].map((event) => ({
+        ...event,
+        coolingTowerSystemId: system.id,
+        recordedById: user.id,
+      })),
+    });
+    expect((await planningRows(scope))[0].lastCleaning).toBe("2026-07-11");
+  });
+
+  it("versions an organization profile and preserves the rule used before its effective date", async () => {
+    const { system, user, organization } = await createTower({
+      label: "historical-profile-version",
+      profileId: "nys-only",
+      configuration: "NYS_ONLY",
+    });
+    const shared = await db!.ruleProfile.findUniqueOrThrow({
+      where: { id: "nys-only" },
+      include: { rules: true },
+    });
+    const copied = await db!.ruleProfile.create({
+      data: {
+        id: randomUUID(),
+        name: "Synthetic NYS revision",
+        organizationId: organization.id,
+        jurisdictionMode: shared.jurisdictionMode,
+        jurisdictionId: shared.jurisdictionId,
+        effectiveStartDate: asUtc("2026-01-01"),
+        description: "Version regression fixture",
+        legionellaIntervalDays: shared.legionellaIntervalDays,
+        rules: {
+          create: shared.rules.map(
+            ({ id, ruleProfileId, createdAt, updatedAt, ...fields }) => {
+              void id;
+              void ruleProfileId;
+              void createdAt;
+              void updatedAt;
+              return { ...fields, id: randomUUID() };
+            },
+          ),
+        },
+      },
+      include: { rules: true },
+    });
+    await db!.$transaction([
+      db!.coolingTowerSystem.update({
+        where: { id: system.id },
+        data: { ruleProfileId: copied.id },
+      }),
+      db!.towerRuleAssignment.updateMany({
+        where: { coolingTowerSystemId: system.id, effectiveEndDate: null },
+        data: { ruleProfileId: copied.id },
+      }),
+    ]);
+    const writeSample = (day: string) =>
+      db!.serviceEvent.create({
+        data: {
+          coolingTowerSystemId: system.id,
+          recordedById: user.id,
+          eventType: "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
+          eventDate: asUtc(day),
+        },
+      });
+    const routine = (triggerEventId: string) =>
+      db!.sampleObligation.findFirstOrThrow({
+        where: {
+          coolingTowerSystemId: system.id,
+          triggerEventId,
+          obligationType: "ROUTINE_OPERATING_SAMPLE",
+        },
+      });
+    const first = await writeSample("2026-06-28");
+    await db!.$transaction((tx) =>
+      rebuildSystemComplianceProjections(tx, system.id, "2026-07-12"),
+    );
+    const before = await routine(first.id);
+    const oldRule = copied.rules.find(
+      (rule) => rule.requirementType === "ROUTINE_LEGIONELLA_SAMPLE",
+    )!;
+    const version = await db!.$transaction((tx) =>
+      createAssignedRuleProfileVersion(
+        tx,
+        {
+          id: copied.id,
+          systems: [{ id: system.id }],
+        },
+        {
+          organizationId: organization.id,
+          actorId: user.id,
+          effectiveDate: "2026-07-13",
+          reason: "Synthetic prospective rule revision",
+          timing: { legionellaIntervalDays: 45 },
+          ruleUpdate: {
+            id: oldRule.id,
+            data: { frequencyDays: 45, revision: oldRule.revision + 1 },
+          },
+        },
+      ),
+    );
+    await db!.$transaction((tx) =>
+      rebuildSystemComplianceProjections(tx, system.id, "2026-07-13"),
+    );
+    expect(await routine(first.id)).toMatchObject({
+      latestDueDate: before.latestDueDate,
+      ruleSetVersion: before.ruleSetVersion,
+    });
+    const second = await writeSample("2026-07-14");
+    await db!.$transaction((tx) =>
+      rebuildSystemComplianceProjections(tx, system.id, "2026-07-14"),
+    );
+    const after = await routine(second.id);
+    expect(dateOnly(after.latestDueDate!)).toBe(addDays("2026-07-14", 45));
+    expect(after.ruleSetVersion).toContain(version.profileId);
+    expect(
+      await db!.ruleDefinition.findUniqueOrThrow({ where: { id: oldRule.id } }),
+    ).toMatchObject({
+      frequencyDays: oldRule.frequencyDays,
+      revision: oldRule.revision,
+    });
+  });
+
+  it("reports projection drift and rolls back its comparison replay", async () => {
+    const { system, user } = await createTower({
+      label: "projection-comparison",
+      profileId: "nys-only",
+      configuration: "NYS_ONLY",
+    });
+    const today = "2026-07-13";
+    await db!.serviceEvent.create({
+      data: {
+        coolingTowerSystemId: system.id,
+        recordedById: user.id,
+        eventType: "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
+        eventDate: asUtc(today),
+      },
+    });
+    await db!.$transaction((tx) =>
+      rebuildSystemComplianceProjections(tx, system.id, today),
+    );
+    expect(await compareProjectionOnRestore(db!, system.id, today)).toEqual([]);
+    const sample = await db!.sampleObligation.findFirstOrThrow({
+      where: {
+        coolingTowerSystemId: system.id,
+        obligationType: "ROUTINE_OPERATING_SAMPLE",
+      },
+    });
+    const stale = asUtc("2026-07-30");
+    await db!.sampleObligation.update({
+      where: { id: sample.id },
+      data: { latestDueDate: stale },
+    });
+    expect(await compareProjectionOnRestore(db!, system.id, today)).toContain(
+      "samples",
+    );
+    const after = await db!.sampleObligation.findUniqueOrThrow({
+      where: { id: sample.id },
+    });
+    expect(dateOnly(after.latestDueDate!)).toBe(dateOnly(stale));
   });
 
   it("ignores unverified imports and rolls back an interrupted rebuild", async () => {

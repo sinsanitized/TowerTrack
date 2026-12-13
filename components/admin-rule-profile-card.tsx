@@ -259,6 +259,19 @@ export function AdminRuleProfileCard({
               className="mt-4 grid gap-4 sm:grid-cols-2"
             >
               <input type="hidden" name="profileId" value={profile.id} />
+              {profile._count.systems > 0 && (
+                <label>
+                  <span className="label">New version effective date</span>
+                  <input
+                    className="field mt-1"
+                    name="effectiveDate"
+                    type="date"
+                    defaultValue={todayDateOnly()}
+                    required
+                  />
+                </label>
+              )}
+
               <label>
                 <span className="label">Hard interval (days)</span>
                 <input
@@ -422,6 +435,19 @@ export function AdminRuleProfileCard({
                   className="grid gap-4 border-t border-emerald-200 p-4 sm:grid-cols-2 xl:grid-cols-3"
                 >
                   <input type="hidden" name="profileId" value={profile.id} />
+                  {profile._count.systems > 0 && (
+                    <label>
+                      <span className="label">New version effective date</span>
+                      <input
+                        className="field mt-1"
+                        name="effectiveDate"
+                        type="date"
+                        defaultValue={todayDateOnly()}
+                        required
+                      />
+                    </label>
+                  )}
+
                   <label>
                     <span className="label">Requirement type</span>
                     <select
@@ -621,21 +647,20 @@ export function AdminRuleProfileCard({
                       className="grid gap-4 border-t border-slate-200 p-4 sm:grid-cols-2 xl:grid-cols-3"
                     >
                       <input type="hidden" name="ruleId" value={rule.id} />
-                      {profile.jurisdictionMode === "CUSTOM_JURISDICTION" &&
-                        profile._count.systems > 0 && (
-                          <label>
-                            <span className="label">
-                              New version effective date
-                            </span>
-                            <input
-                              className="field mt-1"
-                              name="effectiveDate"
-                              type="date"
-                              defaultValue={todayDateOnly()}
-                              required
-                            />
-                          </label>
-                        )}
+                      {profile._count.systems > 0 && (
+                        <label>
+                          <span className="label">
+                            New version effective date
+                          </span>
+                          <input
+                            className="field mt-1"
+                            name="effectiveDate"
+                            type="date"
+                            defaultValue={todayDateOnly()}
+                            required
+                          />
+                        </label>
+                      )}
                       <label className="sm:col-span-2 xl:col-span-2">
                         <span className="label">Rule name</span>
                         <input

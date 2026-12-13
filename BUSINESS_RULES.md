@@ -12,7 +12,9 @@ implementation and citations.
   NYS-only towers use the state baseline.
 - Effective assignments select the rule configuration for each event date.
   An organization-owned profile affects towers explicitly assigned to it
-  within that organization.
+  within that organization. Timing and rule edits to an assigned profile
+  create a new effective-dated version. Earlier event dates keep their prior
+  rules.
 - Company and custom policies carry their own authority. Guidance and pending
   regulation can generate review work. Confirm the authority and applicability
   before activating a rule.

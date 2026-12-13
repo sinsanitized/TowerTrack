@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { verifiedServiceEventWhere } from "@/lib/compliance-projection/evidence";
 import type { ObligationStatus } from "@prisma/client";
 import { asUtc, dateOnly, diffDays, todayDateOnly } from "@/lib/date";
 import { seasonLabel, seasonalStatus } from "@/lib/season";
@@ -16,10 +17,8 @@ import {
 import { previousLegionellaSummary } from "@/lib/legionella-summary";
 import {
   bestVisitOpportunity,
-  complianceBaselineReview,
-  getComplianceStatus,
   getUrgency,
-  inactiveComplianceStatus,
+  summarizeTowerCompliance,
 } from "@/lib/compliance-intelligence";
 import {
   responsibilityForServiceObligation,
@@ -44,11 +43,16 @@ export async function planningRows({
   organizationId,
   today = todayDateOnly(),
   systemId,
+  systemIds,
 }: OperationalQueryScope) {
   const systems = await db.coolingTowerSystem.findMany({
     where: {
       active: true,
-      ...(systemId ? { id: systemId } : {}),
+      ...(systemId
+        ? { id: systemId }
+        : systemIds
+          ? { id: { in: systemIds } }
+          : {}),
       building: { customer: { organizationId } },
     },
     include: {
@@ -63,21 +67,6 @@ export async function planningRows({
         },
         orderBy: { scheduledDate: "asc" },
         include: { visit: true },
-      },
-      serviceEvents: {
-        where: {
-          status: "ACTIVE",
-          eventType: {
-            in: [
-              "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
-              "STARTUP",
-              "CLEANING_COMPLETED",
-              "STARTUP_CLEANING_DISINFECTION",
-              "FULL_REMEDIATION",
-            ],
-          },
-        },
-        orderBy: [{ eventDate: "desc" }, { createdAt: "desc" }],
       },
       sampleObligations: {
         where: {
@@ -110,17 +99,51 @@ export async function planningRows({
       { systemName: "asc" },
     ],
   });
+  const latestEvents = systems.length
+    ? await db.serviceEvent.groupBy({
+        by: ["coolingTowerSystemId", "eventType"],
+        where: {
+          ...verifiedServiceEventWhere,
+          coolingTowerSystemId: { in: systems.map(({ id }) => id) },
+          eventType: {
+            in: [
+              "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
+              "STARTUP",
+              "CLEANING_COMPLETED",
+              "STARTUP_CLEANING_DISINFECTION",
+              "FULL_REMEDIATION",
+            ],
+          },
+        },
+        _max: { eventDate: true },
+      })
+    : [];
+  const evidenceByTower = new Map<
+    string,
+    {
+      lastSample?: Date;
+      lastCleaning?: Date;
+      hasStartup?: boolean;
+    }
+  >();
+  for (const { coolingTowerSystemId, eventType, _max } of latestEvents) {
+    const eventDate = _max.eventDate;
+    if (!eventDate) continue;
+    const evidence = evidenceByTower.get(coolingTowerSystemId) ?? {};
+    if (eventType === "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED")
+      evidence.lastSample = eventDate;
+    else if (eventType === "STARTUP") evidence.hasStartup = true;
+    else if (!evidence.lastCleaning || eventDate > evidence.lastCleaning)
+      evidence.lastCleaning = eventDate;
+    evidenceByTower.set(coolingTowerSystemId, evidence);
+  }
+
   const rows = systems.map((system) => {
-    const lastSample =
-      system.serviceEvents.find(
-        (event) => event.eventType === "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
-      )?.eventDate ?? null;
-    const lastCleaning =
-      system.serviceEvents
-        .filter((event) => cleaningServiceEventTypes.has(event.eventType))
-        .map((event) => dateOnly(event.eventDate))
-        .sort()
-        .at(-1) ?? null;
+    const evidence = evidenceByTower.get(system.id);
+    const lastSample = evidence?.lastSample ?? null;
+    const lastCleaning = evidence?.lastCleaning
+      ? dateOnly(evidence.lastCleaning)
+      : null;
     const obligationIdsByActivity = new Map<string, string>();
     for (const activity of system.activities) {
       const details = activity.details as { obligationIds?: unknown } | null;
@@ -198,22 +221,21 @@ export async function planningRows({
     const nextDated = obligationRows
       .filter((item) => item.latest)
       .sort((a, b) => (a.latest ?? "").localeCompare(b.latest ?? ""))[0];
-    const isNyc = system.ruleConfiguration === "NYC_AND_NYS";
     const profileJurisdiction = complianceJurisdictionForConfiguration(
       system.ruleConfiguration,
     );
-    const compliance =
-      inactiveComplianceStatus(system.operatingStatus) ??
-      complianceBaselineReview({
-        isNyc,
-        operatingStatus: system.operatingStatus,
-        hasSamplingAnchor: system.serviceEvents.some((event) =>
-          ["ROUTINE_LEGIONELLA_SAMPLE_COLLECTED", "STARTUP"].includes(
-            event.eventType,
-          ),
+    const compliance = summarizeTowerCompliance(obligationRows, today, {
+      requiresSamplingAnchor:
+        system.ruleConfiguration !== "CUSTOM" ||
+        system.ruleProfile.rules.some(
+          (rule) =>
+            rule.requirementType === "ROUTINE_LEGIONELLA_SAMPLE" &&
+            rule.enabled,
         ),
-      }) ??
-      getComplianceStatus(obligationRows, today);
+      configurationConfirmed: system.ruleConfigurationConfirmed,
+      operatingStatus: system.operatingStatus,
+      hasSamplingAnchor: Boolean(lastSample || evidence?.hasStartup),
+    });
     const controlling =
       obligationRows.find(
         (item) => item.id === compliance.controllingObligationId,
@@ -424,7 +446,7 @@ export async function complianceDashboardRows({
       },
       serviceEvents: {
         where: {
-          status: "ACTIVE",
+          ...verifiedServiceEventWhere,
           eventDate: {
             gte: asUtc(`${currentYear}-01-01`),
             lt: asUtc(`${currentYear + 1}-01-01`),
@@ -444,7 +466,7 @@ export async function complianceDashboardRows({
         select: {
           serviceEvents: {
             where: {
-              status: "ACTIVE",
+              ...verifiedServiceEventWhere,
               eventType: {
                 in: ["ROUTINE_LEGIONELLA_SAMPLE_COLLECTED", "STARTUP"],
               },
@@ -667,14 +689,18 @@ export async function complianceDashboardRows({
       companyFieldObligations,
       today,
     );
-    const complianceHealth =
-      inactiveComplianceStatus(system.operatingStatus) ??
-      complianceBaselineReview({
-        isNyc,
-        operatingStatus: system.operatingStatus,
-        hasSamplingAnchor: system._count.serviceEvents > 0,
-      }) ??
-      getComplianceStatus(openObligations, today);
+    const complianceHealth = summarizeTowerCompliance(openObligations, today, {
+      requiresSamplingAnchor:
+        system.ruleConfiguration !== "CUSTOM" ||
+        system.ruleProfile.rules.some(
+          (rule) =>
+            rule.requirementType === "ROUTINE_LEGIONELLA_SAMPLE" &&
+            rule.enabled,
+        ),
+      configurationConfirmed: system.ruleConfigurationConfirmed,
+      operatingStatus: system.operatingStatus,
+      hasSamplingAnchor: system._count.serviceEvents > 0,
+    });
     const canBundle = Boolean(
       visitOpportunity && visitOpportunity.obligations.length > 1,
     );
@@ -686,10 +712,8 @@ export async function complianceDashboardRows({
     const remaining = nextDated?.latest
       ? diffDays(today, nextDated.latest)
       : null;
-    const inactive = ["FULLY_SHUT_DOWN", "SEASONALLY_INACTIVE"].includes(
-      system.operatingStatus,
-    );
-    const baselineRequired = complianceHealth.label === "Baseline required";
+    const inactive = complianceHealth.label === "Inactive";
+    const needsReview = complianceHealth.color === "PURPLE";
     const risk:
       | "INACTIVE"
       | "REVIEW"
@@ -699,7 +723,7 @@ export async function complianceDashboardRows({
       | "UPCOMING"
       | "GOOD" = inactive
       ? "INACTIVE"
-      : baselineRequired
+      : needsReview
         ? "REVIEW"
         : overdue
           ? "OVERDUE"
@@ -719,7 +743,7 @@ export async function complianceDashboardRows({
       CRITICAL: { label: "Critical", color: "RED" },
       OVERDUE: { label: "Overdue", color: "RED" },
       INACTIVE: { label: "Inactive", color: "GRAY" },
-      REVIEW: { label: "Baseline required", color: "PURPLE" },
+      REVIEW: { label: complianceHealth.label, color: "PURPLE" },
     }[risk] as {
       label: string;
       color: "GREEN" | "YELLOW" | "RED" | "GRAY" | "PURPLE";

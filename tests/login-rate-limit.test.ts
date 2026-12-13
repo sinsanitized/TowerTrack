@@ -39,3 +39,30 @@ describe.skipIf(!url)("PostgreSQL login rate limits", () => {
     expect(await loginBlocked(a!, key, now)).toBe(false);
   });
 });
+
+describe.skipIf(!url)("Login timestamps across PostgreSQL time zones", () => {
+  const db = url ? new PrismaClient({ datasourceUrl: url }) : undefined;
+  afterAll(() => db?.$disconnect());
+
+  it.each(["UTC", "America/New_York"])(
+    "stores UTC expiry under %s",
+    async (zone) => {
+      const key = loginAccountAttemptKey(`${randomUUID()}@example.test`);
+      const now = new Date("2030-07-01T03:55:00.000Z");
+      await db!.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT set_config('TimeZone', ${zone}, true)`;
+        for (let index = 0; index < 5; index++)
+          await recordLoginFailure(tx, key, now);
+        const expiry = new Date("2030-07-01T04:10:00.000Z");
+        expect(
+          await tx.loginAttempt.findUnique({ where: { key } }),
+        ).toMatchObject({ failures: 5, expiresAt: expiry });
+        expect(
+          await loginBlocked(tx, key, new Date(expiry.getTime() - 1)),
+        ).toBe(true);
+        expect(await loginBlocked(tx, key, expiry)).toBe(false);
+        await clearLoginFailures(tx, key);
+      });
+    },
+  );
+});

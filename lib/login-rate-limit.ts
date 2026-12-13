@@ -31,15 +31,15 @@ export async function recordLoginFailure(
   await store.loginAttempt.deleteMany({ where: { expiresAt: { lte: now } } });
   const [attempt] = await store.$queryRaw<{ failures: number }[]>`
     INSERT INTO "LoginAttempt" ("key", "failures", "expiresAt")
-    VALUES (${key}, 1, ${expiresAt})
+    VALUES (${key}, 1, (${expiresAt}::timestamptz AT TIME ZONE 'UTC'))
     ON CONFLICT ("key") DO UPDATE SET
       "failures" = CASE
-        WHEN "LoginAttempt"."expiresAt" <= ${now} THEN 1
+        WHEN "LoginAttempt"."expiresAt" <= (${now}::timestamptz AT TIME ZONE 'UTC') THEN 1
         ELSE LEAST("LoginAttempt"."failures" + 1, ${MAX_FAILURES})
       END,
-      "expiresAt" = CASE WHEN "LoginAttempt"."expiresAt" <= ${now}
+      "expiresAt" = CASE WHEN "LoginAttempt"."expiresAt" <= (${now}::timestamptz AT TIME ZONE 'UTC')
         OR "LoginAttempt"."failures" = ${MAX_FAILURES - 1}
-        THEN ${expiresAt} ELSE "LoginAttempt"."expiresAt" END
+        THEN (${expiresAt}::timestamptz AT TIME ZONE 'UTC') ELSE "LoginAttempt"."expiresAt" END
     RETURNING "failures"
   `;
   return attempt.failures >= MAX_FAILURES;

@@ -5,14 +5,14 @@ import { ActivityType, SourceAuthority, UserRole } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireRole } from "@/lib/auth";
-import { addDays, asUtc, dateOnly, todayInTimeZone } from "@/lib/date";
+import { createAssignedRuleProfileVersion } from "@/lib/rule-profile-version";
+import { addDays, asUtc, dateOnly, todayDateOnly } from "@/lib/date";
 import {
   lockSystemCompliance,
   rebuildSystemComplianceProjections,
 } from "@/lib/obligation-projections";
 import type { ProjectionTransaction } from "@/lib/compliance-projection/context";
 import {
-  ruleSetVersion,
   sourceAuthorities,
   supportedRequirementTypes,
 } from "@/lib/rule-profile";
@@ -24,6 +24,18 @@ async function lockAffectedTowers(
   for (const id of systems.map((system) => system.id).sort()) {
     await lockSystemCompliance(tx, id);
   }
+}
+
+function effectiveDateForVersion(
+  value: string | null | undefined,
+  assigned: boolean,
+) {
+  const today = todayDateOnly();
+  if ((assigned || value) && value !== today)
+    throw new Error(
+      "Confirm today's effective date before creating a new profile version.",
+    );
+  return today;
 }
 
 export async function createCustomRuleProfileAction(formData: FormData) {
@@ -86,7 +98,7 @@ export async function cloneSharedRuleProfileAction(formData: FormData) {
       reason: z.string().trim().min(8).max(2000),
     })
     .parse(Object.fromEntries(formData));
-  const today = todayInTimeZone();
+  const today = todayDateOnly();
   const source = await db.ruleProfile.findFirstOrThrow({
     where: {
       id: parsed.profileId,
@@ -240,6 +252,7 @@ export async function updateRuleProfileAction(formData: FormData) {
   const parsed = z
     .object({
       profileId: z.string().min(1),
+      effectiveDate: z.string().date().optional(),
       hardIntervalDays: optionalRuleInteger.refine(
         (value) => value == null || value >= 1,
         "The hard interval must be at least one day.",
@@ -252,6 +265,7 @@ export async function updateRuleProfileAction(formData: FormData) {
     })
     .parse({
       profileId: String(formData.get("profileId") || ""),
+      effectiveDate: formData.get("effectiveDate") || undefined,
       hardIntervalDays: formData.get("hardIntervalDays"),
       internalTargetIntervalDays: formData.get("internalTargetIntervalDays"),
       reason: String(formData.get("reason") || ""),
@@ -277,27 +291,58 @@ export async function updateRuleProfileAction(formData: FormData) {
         },
         select: { id: true },
       },
-      _count: { select: { systems: true } },
+      _count: { select: { towerAssignments: true } },
     },
   });
   if (existing.organizationId !== user.organizationId)
     throw new Error(
       "Shared regulatory profiles are read-only. Create an organization copy before revising this profile.",
     );
+  if (!existing.active)
+    throw new Error("Archived profile versions are read-only.");
   const routineRule = existing.rules[0] ?? null;
+  const createsVersion =
+    existing.systems.length > 0 || existing._count.towerAssignments > 0;
+  let savedProfileId = existing.id;
+  const timing = {
+    legionellaIntervalDays: parsed.hardIntervalDays,
+    internalTargetIntervalDays: parsed.internalTargetIntervalDays,
+  };
   await db.$transaction(async (tx) => {
     await lockAffectedTowers(tx, existing.systems);
-    await tx.ruleProfile.update({
-      where: { id: existing.id },
-      data: {
-        legionellaIntervalDays: parsed.hardIntervalDays,
-        internalTargetIntervalDays: parsed.internalTargetIntervalDays,
-      },
-    });
+    if (createsVersion) {
+      const version = await createAssignedRuleProfileVersion(tx, existing, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        reason: parsed.reason,
+        effectiveDate: effectiveDateForVersion(
+          parsed.effectiveDate,
+          existing.systems.length > 0,
+        ),
+        timing,
+        ...(routineRule
+          ? {
+              ruleUpdate: {
+                id: routineRule.id,
+                data: {
+                  frequencyDays: parsed.hardIntervalDays,
+                  revision: routineRule.revision + 1,
+                },
+              },
+            }
+          : {}),
+      });
+      savedProfileId = version.profileId;
+    } else {
+      await tx.ruleProfile.update({
+        where: { id: existing.id },
+        data: timing,
+      });
+    }
     await tx.auditLog.create({
       data: {
         entityType: "RuleProfile",
-        entityId: existing.id,
+        entityId: savedProfileId,
         action: "TIMING_UPDATED",
         reason: parsed.reason,
         changedById: user.id,
@@ -311,7 +356,7 @@ export async function updateRuleProfileAction(formData: FormData) {
         },
       },
     });
-    if (routineRule) {
+    if (routineRule && !createsVersion) {
       const nextRevision = routineRule.revision + 1;
       await tx.ruleDefinition.update({
         where: { id: routineRule.id },
@@ -343,7 +388,7 @@ export async function updateRuleProfileAction(formData: FormData) {
   });
   revalidatePath("/");
   revalidatePath("/admin");
-  redirect(`/admin?savedProfile=${existing.id}`);
+  redirect(`/admin?savedProfile=${savedProfileId}`);
 }
 
 export async function updateRuleDefinitionAction(formData: FormData) {
@@ -395,7 +440,7 @@ export async function updateRuleDefinitionAction(formData: FormData) {
             },
             select: { id: true },
           },
-          _count: { select: { systems: true } },
+          _count: { select: { towerAssignments: true } },
           rules: true,
         },
       },
@@ -453,85 +498,35 @@ export async function updateRuleDefinitionAction(formData: FormData) {
     isPendingRegulation: parsed.sourceAuthority === "PENDING_REGULATION",
     revision: nextRevision,
   };
-  const createCustomVersion =
-    existing.ruleProfile.jurisdictionMode === "CUSTOM_JURISDICTION" &&
-    existing.ruleProfile.systems.length > 0;
-  if (createCustomVersion && parsed.effectiveDate !== todayInTimeZone())
-    throw new Error(
-      "Changing an assigned custom profile creates a new version. Use today's effective date so future requirements can be recalculated without changing the past.",
-    );
+  if (!existing.ruleProfile.active)
+    throw new Error("Archived profile versions are read-only.");
+  const createsVersion =
+    existing.ruleProfile.systems.length > 0 ||
+    existing.ruleProfile._count.towerAssignments > 0;
   let savedRuleId = existing.id;
   await db.$transaction(async (tx) => {
-    await lockAffectedTowers(tx, existing.ruleProfile.systems);
-    if (createCustomVersion) {
-      const effectiveDate = parsed.effectiveDate as string;
-      const nextProfileId = `${existing.ruleProfile.id}-v-${effectiveDate}-${crypto.randomUUID().slice(0, 8)}`;
-      const clonedRules = existing.ruleProfile.rules.map((rule) => {
-        const { id, ruleProfileId, createdAt, updatedAt, ...definition } = rule;
-        void id;
-        void ruleProfileId;
-        void createdAt;
-        void updatedAt;
-        const nextRuleId = `${nextProfileId}-${rule.requirementType.toLowerCase().replaceAll("_", "-")}`;
-        if (rule.id === existing.id) savedRuleId = nextRuleId;
-        return {
-          ...definition,
-          id: nextRuleId,
-          ...(rule.id === existing.id ? nextValue : {}),
-        };
-      });
-      await tx.ruleProfile.create({
-        data: {
-          id: nextProfileId,
+    if (createsVersion) {
+      const version = await createAssignedRuleProfileVersion(
+        tx,
+        existing.ruleProfile,
+        {
           organizationId: user.organizationId,
-          name: existing.ruleProfile.name,
-          jurisdictionMode: existing.ruleProfile.jurisdictionMode,
-          jurisdictionId: existing.ruleProfile.jurisdictionId,
-          effectiveStartDate: asUtc(effectiveDate),
-          description: existing.ruleProfile.description,
-          isDefault: existing.ruleProfile.isDefault,
-          active: true,
-          legionellaIntervalDays:
-            existing.requirementType === "ROUTINE_LEGIONELLA_SAMPLE"
-              ? parsed.frequencyDays
-              : existing.ruleProfile.legionellaIntervalDays,
-          internalTargetIntervalDays:
-            existing.ruleProfile.internalTargetIntervalDays,
-          appliesToPartialOperation:
-            existing.ruleProfile.appliesToPartialOperation,
-          rules: { create: clonedRules },
-        },
-      });
-      await tx.ruleProfile.update({
-        where: { id: existing.ruleProfile.id },
-        data: {
-          active: false,
-          effectiveEndDate: asUtc(addDays(effectiveDate, -1)),
-        },
-      });
-      await tx.coolingTowerSystem.updateMany({
-        where: { id: { in: existing.ruleProfile.systems.map(({ id }) => id) } },
-        data: { ruleProfileId: nextProfileId },
-      });
-      await tx.auditLog.create({
-        data: {
-          entityType: "RuleProfile",
-          entityId: nextProfileId,
-          action: "VERSION_CREATED",
+          actorId: user.id,
           reason: parsed.reason,
-          changedById: user.id,
-          previousValue: {
-            profileId: existing.ruleProfile.id,
-            effectiveStartDate: existing.ruleProfile.effectiveStartDate,
-            ruleSetVersion: ruleSetVersion(existing.ruleProfile),
-          },
-          newValue: {
-            profileId: nextProfileId,
-            effectiveDate,
-            revisedRuleId: savedRuleId,
-          },
+          effectiveDate: effectiveDateForVersion(
+            parsed.effectiveDate,
+            existing.ruleProfile.systems.length > 0,
+          ),
+          timing:
+            existing.requirementType === "ROUTINE_LEGIONELLA_SAMPLE"
+              ? { legionellaIntervalDays: parsed.frequencyDays }
+              : undefined,
+          ruleUpdate: { id: existing.id, data: nextValue },
         },
-      });
+      );
+      if (!version.changedRuleId)
+        throw new Error("The revised rule is missing.");
+      savedRuleId = version.changedRuleId;
     } else {
       await tx.ruleDefinition.update({
         where: { id: existing.id },
@@ -549,7 +544,7 @@ export async function updateRuleDefinitionAction(formData: FormData) {
       data: {
         entityType: "RuleDefinition",
         entityId: savedRuleId,
-        action: createCustomVersion ? "CREATED_IN_NEW_VERSION" : "REVISED",
+        action: createsVersion ? "CREATED_IN_NEW_VERSION" : "REVISED",
         reason: parsed.reason,
         changedById: user.id,
         previousValue: {
@@ -576,6 +571,7 @@ export async function createRuleDefinitionAction(formData: FormData) {
   const parsed = z
     .object({
       profileId: z.string().min(1),
+      effectiveDate: z.string().date().optional(),
       requirementType: z.enum(supportedRequirementTypes),
       ruleName: z.string().trim().min(3).max(200),
       sourceAuthority: z.enum(sourceAuthorities),
@@ -593,6 +589,7 @@ export async function createRuleDefinitionAction(formData: FormData) {
     })
     .parse({
       profileId: String(formData.get("profileId") || ""),
+      effectiveDate: formData.get("effectiveDate") || undefined,
       requirementType: String(formData.get("requirementType") || ""),
       ruleName: String(formData.get("ruleName") || ""),
       sourceAuthority: String(formData.get("sourceAuthority") || ""),
@@ -672,7 +669,7 @@ export async function createRuleDefinitionAction(formData: FormData) {
         },
         select: { id: true },
       },
-      _count: { select: { systems: true } },
+      _count: { select: { towerAssignments: true } },
     },
   });
   if (profile.organizationId !== user.organizationId)
@@ -733,31 +730,56 @@ export async function createRuleDefinitionAction(formData: FormData) {
     isPendingRegulation: parsed.sourceAuthority === "PENDING_REGULATION",
   };
 
+  if (!profile.active)
+    throw new Error("Archived profile versions are read-only.");
+  const createsVersion =
+    profile.systems.length > 0 || profile._count.towerAssignments > 0;
+  let savedRuleId = ruleId;
+  let savedProfileId = profile.id;
   await db.$transaction(async (tx) => {
-    await lockAffectedTowers(tx, profile.systems);
-    await tx.ruleDefinition.create({
-      data: { id: ruleId, ...newValue },
-    });
-    if (parsed.requirementType === "ROUTINE_LEGIONELLA_SAMPLE")
-      await tx.ruleProfile.update({
-        where: { id: profile.id },
-        data: { legionellaIntervalDays: parsed.frequencyDays },
+    if (createsVersion) {
+      const { ruleProfileId, ...newRule } = newValue;
+      void ruleProfileId;
+      const version = await createAssignedRuleProfileVersion(tx, profile, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        reason: parsed.reason,
+        effectiveDate: effectiveDateForVersion(
+          parsed.effectiveDate,
+          profile.systems.length > 0,
+        ),
+        timing:
+          parsed.requirementType === "ROUTINE_LEGIONELLA_SAMPLE"
+            ? { legionellaIntervalDays: parsed.frequencyDays }
+            : undefined,
+        newRule,
       });
+      if (!version.changedRuleId) throw new Error("The new rule is missing.");
+      savedRuleId = version.changedRuleId;
+      savedProfileId = version.profileId;
+    } else {
+      await tx.ruleDefinition.create({ data: { id: ruleId, ...newValue } });
+      if (parsed.requirementType === "ROUTINE_LEGIONELLA_SAMPLE")
+        await tx.ruleProfile.update({
+          where: { id: profile.id },
+          data: { legionellaIntervalDays: parsed.frequencyDays },
+        });
+    }
     for (const system of profile.systems)
       await rebuildSystemComplianceProjections(tx, system.id);
     await tx.auditLog.create({
       data: {
         entityType: "RuleDefinition",
-        entityId: ruleId,
+        entityId: savedRuleId,
         action: "CREATED",
         reason: parsed.reason,
         changedById: user.id,
-        newValue: { revision: 1, ...newValue },
+        newValue: { revision: 1, ...newValue, ruleProfileId: savedProfileId },
       },
     });
   });
 
   revalidatePath("/");
   revalidatePath("/admin");
-  redirect(`/admin?savedRule=${ruleId}&ruleAction=created`);
+  redirect(`/admin?savedRule=${savedRuleId}&ruleAction=created`);
 }

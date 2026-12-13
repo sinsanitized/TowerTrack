@@ -93,20 +93,48 @@ dump_database() {
   fi
 }
 
-query_database() {
-  query="$1"
-  if [ -n "${BACKUP_DATABASE_URL:-}" ]; then
-    psql "$BACKUP_DATABASE_URL" -Atqc "$query"
-  else
-    psql \
-      -h "${PGHOST:-db}" \
-      -p "${PGPORT:-5432}" \
-      -U "${PGUSER:-towertrack}" \
-      -d "${PGDATABASE:-towertrack}" \
-      -Atqc "$query"
-  fi
+archive_counts() {
+  # pg_dump's default COPY text format escapes newlines and tabs inside
+  # values. The SQL stays in the pipe and awk emits only aggregate counts.
+  {
+    pg_restore --exit-on-error --data-only --schema=public \
+      --table=_prisma_migrations --table=Customer --table=CoolingTowerSystem \
+      --table=ServiceEvent --table=AuditLog --file=- "$partial_dump" ||
+      printf '\n-- TowerTrack archive read failed\n'
+  } | awk -F '\t' '
+    /^-- TowerTrack archive read failed$/ { failed = 1; next }
+    table == "" && /^COPY public\./ {
+      split($0, header, " ")
+      table = header[2]
+      if (table == "public._prisma_migrations") {
+        fields = substr($0, index($0, "(") + 1)
+        sub(/\).*/, "", fields)
+        field_count = split(fields, columns, ", ")
+        for (i = 1; i <= field_count; i++)
+          if (columns[i] == "finished_at") finished = i
+      }
+      next
+    }
+    $0 == "\\." && table != "" { seen[table] = 1; table = ""; next }
+    table == "public._prisma_migrations" {
+      if (finished > 0 && $finished != "\\N") count[table]++
+      next
+    }
+    table != "" { count[table]++ }
+    END {
+      migration = "public._prisma_migrations"
+      customer = "public.\"Customer\""
+      tower = "public.\"CoolingTowerSystem\""
+      event = "public.\"ServiceEvent\""
+      audit = "public.\"AuditLog\""
+      if (failed || table != "" || !finished || !seen[migration] || !seen[customer] ||
+          !seen[tower] || !seen[event] || !seen[audit]) exit 1
+      printf "%d %d %d %d %d\n", count[migration], count[customer], count[tower], count[event], count[audit]
+    }
+  '
 }
 
+created_epoch="$(date -u +%s)"
 dump_database
 
 bytes="$(wc -c < "$partial_dump" | tr -d ' ')"
@@ -123,13 +151,22 @@ if [ "$catalog_entries" -lt 1 ]; then
 fi
 
 checksum="$(sha256sum "$partial_dump" | awk '{print $1}')"
-database_name="$(query_database 'SELECT current_database();')"
-migration_count="$(query_database 'SELECT count(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL;')"
-customer_count="$(query_database 'SELECT count(*) FROM "Customer";')"
-system_count="$(query_database 'SELECT count(*) FROM "CoolingTowerSystem";')"
-event_count="$(query_database 'SELECT count(*) FROM "ServiceEvent";')"
-audit_count="$(query_database 'SELECT count(*) FROM "AuditLog";')"
-created_epoch="$(date -u +%s)"
+database_name="$(sed -n 's/^; *dbname: //p' "$catalog_file")"
+if [ -z "$database_name" ]; then
+  echo "Could not identify the database in the archive catalog." >&2
+  exit 1
+fi
+if ! counts="$(archive_counts)"; then
+  echo "Could not verify core table counts from the backup archive." >&2
+  exit 1
+fi
+# archive_counts emits exactly five space-delimited integers.
+set -- $counts
+migration_count="$1"
+customer_count="$2"
+system_count="$3"
+event_count="$4"
+audit_count="$5"
 uploads_dir="${UPLOADS_DIR:-/uploads}"
 uploads_files=0
 uploads_bytes=0
@@ -206,20 +243,22 @@ if [ -n "${RESTIC_REPOSITORY:-}" ]; then
     --tag uploads \
     --tag "$stamp" \
     -- tar -C "$uploads_dir" -cf - .
-  if [ "${BACKUP_PRUNE_AFTER_RETENTION:-true}" = "true" ]; then
-    restic forget \
-      --prune \
-      --group-by paths \
-      --tag towertrack \
-      --keep-daily "${BACKUP_OFFSITE_DAILY_RETENTION:-35}" \
-      --keep-monthly "${BACKUP_OFFSITE_MONTHLY_RETENTION:-12}"
-  else
-    restic forget \
-      --group-by paths \
-      --tag towertrack \
-      --keep-daily "${BACKUP_OFFSITE_DAILY_RETENTION:-35}" \
-      --keep-monthly "${BACKUP_OFFSITE_MONTHLY_RETENTION:-12}"
-  fi
+  case "${BACKUP_RUN_RETENTION:-true}" in
+    true)
+      if [ "${BACKUP_PRUNE_AFTER_RETENTION:-true}" = "true" ]; then
+        set -- --prune
+      else
+        set --
+      fi
+      restic forget "$@" \
+        --group-by paths \
+        --tag towertrack \
+        --keep-daily "${BACKUP_OFFSITE_DAILY_RETENTION:-35}" \
+        --keep-monthly "${BACKUP_OFFSITE_MONTHLY_RETENTION:-12}"
+      ;;
+    false) ;;
+    *) echo "BACKUP_RUN_RETENTION must be true or false." >&2; exit 1 ;;
+  esac
   restic check --retry-lock 1m
 elif [ "${REQUIRE_OFFSITE_BACKUP:-false}" = "true" ]; then
   echo "Off-site backup is required but RESTIC_REPOSITORY is not configured." >&2

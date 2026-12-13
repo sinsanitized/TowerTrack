@@ -254,6 +254,7 @@ model User {
   name                   String
   email                  String                @unique
   passwordHash           String
+  sessionVersion         Int                   @default(0)
   role                   UserRole              @default(SCHEDULER)
   active                 Boolean               @default(true)
   assignedSystems        CoolingTowerSystem[]  @relation("AssignedTechnician")
@@ -526,6 +527,7 @@ model ServiceEvent {
   externalSource                  String?
   recordedById                    String
   recordedBy                      User                    @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+  submissionId                    String?
   correctedFromEventId            String?                 @unique
   triggeredSampleObligations      SampleObligation[]      @relation("SampleTrigger")
   completedSampleObligations      SampleObligation[]      @relation("SampleCompletion")
@@ -541,6 +543,7 @@ model ServiceEvent {
   createdAt                       DateTime                @default(now())
   updatedAt                       DateTime                @updatedAt
 
+  @@unique([coolingTowerSystemId, recordedById, submissionId], map: "ServiceEvent_submission_key")
   @@index([coolingTowerSystemId, eventDate])
   @@index([eventType, status])
   @@index([recordedById])

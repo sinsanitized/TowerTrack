@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   complianceBaselineReview,
+  summarizeTowerCompliance,
   bestVisitOpportunity,
   canShareSampleSatisfaction,
   getAttentionBucket,
@@ -273,7 +274,7 @@ describe("explained compliance health", () => {
   it("keeps a new NYC tower in baseline review until startup or sampling anchors the clock", () => {
     expect(
       complianceBaselineReview({
-        isNyc: true,
+        requiresSamplingAnchor: true,
         operatingStatus: "UNKNOWN",
         hasSamplingAnchor: false,
       }),
@@ -283,11 +284,32 @@ describe("explained compliance health", () => {
     });
     expect(
       complianceBaselineReview({
-        isNyc: true,
+        requiresSamplingAnchor: true,
         operatingStatus: "OPERATING",
         hasSamplingAnchor: true,
       }),
     ).toBeNull();
+  });
+
+  it("keeps outstanding work visible on a shut-down tower", () => {
+    const result = summarizeTowerCompliance(
+      [
+        obligation("outstanding-report", {
+          category: "REPORTING_ACTION",
+          latest: "2026-07-15",
+        }),
+      ],
+      "2026-07-16",
+      {
+        operatingStatus: "FULLY_SHUT_DOWN",
+        requiresSamplingAnchor: true,
+        hasSamplingAnchor: false,
+      },
+    );
+    expect(result).toMatchObject({
+      health: "CRITICAL",
+      controllingObligationId: "outstanding-report",
+    });
   });
 
   it("identifies the controlling obligation and explains critical health", () => {

@@ -76,7 +76,7 @@ export TOWERTRACK_TEST_CLOCK=enabled TOWERTRACK_TEST_DATE=2026-07-13
 npx playwright install chromium
 npm run test:e2e:prepare
 npm run test:e2e
-npm test -- tests/postgres-compliance-regressions.test.ts tests/login-rate-limit.test.ts
+npm test -- tests/postgres-compliance-regressions.test.ts tests/login-rate-limit.test.ts tests/postgres-authorization.test.ts tests/postgres-write-integrity.test.ts
 ```
 
 The prepare command resets the test database. Playwright starts its own dev
@@ -88,6 +88,8 @@ test mode.
 - [User guide](USER_GUIDE.md)
 - [Deployment](DEPLOYMENT.md) and [Supabase connection](SUPABASE.md)
 - [Backup and restore](BACKUP_RESTORE.md)
+- [Production checklist](docs/PRODUCTION_READINESS.md) and [incident runbook](docs/INCIDENT_RUNBOOK.md)
+- [Engineering roadmap](docs/ENGINEERING_ROADMAP.md)
 - [Architecture](ARCHITECTURE.md) and [business rules](BUSINESS_RULES.md)
 - [Regulatory sources and review limits](REGULATORY_REFERENCES.md)
 - [Legacy Excel import](LEGACY_EXCEL_IMPORT.md)

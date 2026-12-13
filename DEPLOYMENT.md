@@ -45,13 +45,71 @@ and a separate backup service.
 
 The web container applies checked-in Prisma migrations on startup. An empty
 production database receives the configured organization and administrator.
-The production Compose file disables demo seeding and the entrypoint rejects
-test mode. Keep the deployment checkout's TLS configuration available for
-redeploys and recovery.
+The production Compose file disables demo seeding. The entrypoint rejects demo
+mode and demo seeding in its default production mode. It also rejects test mode,
+the fixed test clock, example authentication secrets, and missing or placeholder
+database URLs before connecting to PostgreSQL. The checked-in local Compose
+stack explicitly selects local mode for its dedicated Docker database. Keep
+production in the default mode.
+
+The web image runs as the non-root Node user. Prisma and tsx are installed as
+runtime dependencies for migration and bootstrap. The image prunes development
+packages after build. Keep the deployment checkout's TLS configuration
+available for redeploys and recovery.
 
 ## Operate the stack
 
 Review pending migrations and take a verified backup before upgrading. Run the
 same two-file Compose command after updating the checkout. Check web and backup
 logs and confirm sign-in over HTTPS. Use the
-[restore procedure](BACKUP_RESTORE.md) if recovery is needed.
+[restore procedure](BACKUP_RESTORE.md) if recovery is needed. Use the
+[production checklist](docs/PRODUCTION_READINESS.md) to record sign-off.
+
+The service-event migration adds a nullable submission key and a unique index
+scoped to the tower and recorder. Existing rows keep their IDs and have a null
+key. Rehearse index creation on an isolated restore to estimate migration
+duration before starting the live upgrade.
+
+## Accounts, secrets and request limits
+
+The session-version migration adds one integer column to users. The first
+deploy of this version requires everyone to sign in again. Existing users,
+password hashes, roles and audit history are preserved. Disabling an account
+or resetting its password invalidates all earlier sessions for that account.
+Role changes take effect on subsequent requests.
+
+A deployment operator can reset a password from a trusted terminal. Supply
+the email of an active administrator in the same organization as the target.
+The tool requires database access and records that administrator as the audit
+actor. For a Bash operator shell, read the password without echo and pass it
+on stdin:
+
+```bash
+read -r -s -p "New TowerTrack password: " towertrack_new_password
+printf '\n'
+printf '%s\n' "$towertrack_new_password" | npm run admin:reset-password -- administrator@example.org target@example.org
+unset towertrack_new_password
+```
+
+In the deployed container, pipe stdin to
+`docker compose -f docker-compose.supabase.yml exec -T web npm run admin:reset-password -- administrator@example.org target@example.org`.
+Use the same project and overrides as the live stack. Do not put the password
+in a command argument or environment file. Require at least 12 characters
+and at most 72 UTF-8 bytes for new passwords.
+
+Login throttling is persisted in PostgreSQL using a normalized account key.
+It limits repeated failures across web processes. It does not accept
+forwarded request headers as proof of client identity. If CSI adopts network
+rate controls, configure them at the trusted edge after verifying the proxy
+topology. Login and import routes enforce body limits before parsing, including
+when no content length is supplied. CSV and Excel file limits remain 2 MB
+and 10 MB respectively.
+
+Confirm the GitHub repository is restricted to the intended collaborators.
+Review collaborator and machine credentials when staff access changes. Keep
+live workbooks, exports, database URLs and recovery credentials in approved
+private storage. Rotate exposed credentials promptly. Rotating `AUTH_SECRET`
+invalidates every active session, so coordinate the change with staff.
+
+Use the [production incident runbook](docs/INCIDENT_RUNBOOK.md) for failed
+deployments, application errors, recovery and incident closure.

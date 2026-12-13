@@ -556,12 +556,22 @@ export function inactiveComplianceStatus(operatingStatus: string) {
 }
 
 export function complianceBaselineReview(input: {
-  isNyc: boolean;
+  requiresSamplingAnchor: boolean;
   operatingStatus: string;
   hasSamplingAnchor: boolean;
+  configurationConfirmed?: boolean;
 }) {
+  if (input.configurationConfirmed === false)
+    return {
+      health: "ATTENTION" as ComplianceHealth,
+      label: "Applicability needs review",
+      color: "PURPLE" as ComplianceColor,
+      reason:
+        "Confirm which rules apply before relying on calculated deadlines.",
+      controllingObligationId: null,
+    };
   if (
-    !input.isNyc ||
+    !input.requiresSamplingAnchor ||
     input.hasSamplingAnchor ||
     ["FULLY_SHUT_DOWN", "SEASONALLY_INACTIVE", "DECOMMISSIONED"].includes(
       input.operatingStatus,
@@ -637,4 +647,21 @@ export function getComplianceStatus(
     reason: `${controlling.urgency.label}: ${controlling.item.reason}`,
     controllingObligationId: controlling.item.id,
   };
+}
+
+export function summarizeTowerCompliance(
+  obligations: VisitOpportunityObligation[],
+  today: string,
+  evidence: Parameters<typeof complianceBaselineReview>[0],
+) {
+  const status = getComplianceStatus(obligations, today);
+  if (status.health === "CRITICAL" || status.health === "AT_RISK")
+    return status;
+  return (
+    complianceBaselineReview(evidence) ??
+    (obligations.length === 0
+      ? inactiveComplianceStatus(evidence.operatingStatus)
+      : null) ??
+    status
+  );
 }

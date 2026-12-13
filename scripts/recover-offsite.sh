@@ -28,10 +28,23 @@ snapshot_tar_path() {
     head -n 1
 }
 
-database_snapshots="$(restic snapshots --json --tag database)"
-database_snapshot="$(printf '%s' "$database_snapshots" | jq -er 'sort_by(.time) | last | .id')"
-backup_tag="$(printf '%s' "$database_snapshots" | jq -er 'sort_by(.time) | last | .tags[] | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T"))')"
-uploads_snapshot="$(restic snapshots --json --tag uploads | jq -er --arg backup_tag "$backup_tag" '[.[] | select(.tags | index($backup_tag))] | sort_by(.time) | last | .id')"
+snapshots="$(restic snapshots --json --tag towertrack)"
+pair="$(printf '%s' "$snapshots" | jq -ce '
+  map(. as $snapshot | .tags[] |
+    select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z$")) |
+    {tag: ., id: $snapshot.id, time: $snapshot.time, tags: $snapshot.tags}) |
+  group_by(.tag) | map({
+    tag: .[0].tag,
+    database: (map(select(.tags | index("database"))) | sort_by(.time) | last | .id),
+    uploads: (map(select(.tags | index("uploads"))) | sort_by(.time) | last | .id)
+  }) | map(select(.database and .uploads)) | max_by(.tag)
+')" || {
+  echo "No complete database and uploads snapshot pair is available." >&2
+  exit 1
+}
+backup_tag="$(printf '%s' "$pair" | jq -er '.tag')"
+database_snapshot="$(printf '%s' "$pair" | jq -er '.database')"
+uploads_snapshot="$(printf '%s' "$pair" | jq -er '.uploads')"
 database_tar_path="$(snapshot_tar_path "$database_snapshot")"
 uploads_tar_path="$(snapshot_tar_path "$uploads_snapshot")"
 
@@ -76,6 +89,18 @@ checksum_file="${dump_file%.dump}.sha256"
 }
 (cd "$database_dir" && sha256sum -c "$(basename "$checksum_file")")
 pg_restore -l "$dump_file" >/dev/null
+
+backup_manifest="${dump_file%.dump}.json"
+if [ -f "$backup_manifest" ] && jq -e '.uploads' "$backup_manifest" >/dev/null 2>&1; then
+  expected_files="$(jq -er '.uploads.files' "$backup_manifest")"
+  expected_bytes="$(jq -er '.uploads.bytes' "$backup_manifest")"
+  actual_files="$(find "$uploads_dir" -type f | wc -l | tr -d ' ')"
+  actual_bytes="$(find "$uploads_dir" -type f -exec wc -c {} \; | awk '{total += $1} END {print total + 0}')"
+  if [ "$actual_files" -ne "$expected_files" ] || [ "$actual_bytes" -ne "$expected_bytes" ]; then
+    echo "Recovered upload counts or size do not match the backup manifest." >&2
+    exit 1
+  fi
+fi
 
 printf 'backup_tag=%s\ndatabase_snapshot=%s\nuploads_snapshot=%s\ndump=%s\n' \
   "$backup_tag" \

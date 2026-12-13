@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ServiceEventStatus, ServiceEventType } from "@prisma/client";
-import { voidServiceEventAction } from "@/app/actions/service-events";
+import { voidServiceEventAction } from "@/app/actions/service-event-history";
 import { StatusBadge } from "@/components/status-badge";
 import { SubmitButton } from "@/components/submit-button";
 import { ClickableRow } from "@/components/clickable-row";

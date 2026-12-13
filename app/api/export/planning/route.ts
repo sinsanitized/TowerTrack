@@ -1,13 +1,16 @@
 import { planningRows } from "@/lib/queries";
-import { requireRole } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { csvCell } from "@/lib/csv";
 export async function GET() {
-  const user = await requireRole([
+  const user = await requireUser();
+  const allowedRoles = [
     "ADMIN",
     "OPERATIONS_MANAGER",
     "SCHEDULER",
     "READ_ONLY",
-  ]);
+  ];
+  if (!allowedRoles.includes(user.role))
+    return Response.json({ error: "Access denied." }, { status: 403 });
   const rows = await planningRows({ organizationId: user.organizationId });
   const header = [
     "customer",
@@ -46,6 +49,7 @@ export async function GET() {
   ].join("\n");
   return new Response(csv, {
     headers: {
+      "cache-control": "private, no-store",
       "content-type": "text/csv; charset=utf-8",
       "content-disposition":
         "attachment; filename=towertrack-compliance-queue.csv",

@@ -1,6 +1,7 @@
+import { readRequestBody } from "@/lib/request-body";
 import { UserRole } from "@prisma/client";
 import { z } from "zod";
-import { requireRole } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { previewLegacyImport } from "@/lib/legacy-import/service";
 
 const defaultsSchema = z.object({
@@ -13,8 +14,11 @@ const defaultsSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const user = await requireRole([UserRole.ADMIN]);
-  const data = await request.formData();
+  const user = await requireUser();
+  if (user.role !== UserRole.ADMIN)
+    return Response.json({ error: "Access denied." }, { status: 403 });
+  const data = await readRequestBody(request, 10_100_000, "formData");
+  if (data instanceof Response) return data;
   const file = data.get("file");
   if (!(file instanceof File))
     return Response.json(

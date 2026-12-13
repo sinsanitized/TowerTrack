@@ -1,5 +1,5 @@
 import { asUtc, dateOnly } from "@/lib/date";
-import { getComplianceStatus } from "@/lib/compliance-intelligence";
+import { summarizeTowerCompliance } from "@/lib/compliance-intelligence";
 import type { ProjectionPriority } from "@/lib/obligation-engine";
 import type {
   ProjectionSystem,
@@ -15,15 +15,9 @@ type OpenStatusInput = {
 function statusFromOpen(
   today: string,
   open: OpenStatusInput[],
-  operating: boolean,
+  evidence: Parameters<typeof summarizeTowerCompliance>[2],
 ) {
-  if (!operating)
-    return {
-      risk: "INACTIVE" as const,
-      plainEnglishStatus: "Inactive",
-      explanation: "Routine operating requirements are paused while shut down.",
-    };
-  const status = getComplianceStatus(
+  const status = summarizeTowerCompliance(
     open.map((item, index) => ({
       id: `projection-${index}`,
       type: "GENERATED_OBLIGATION",
@@ -37,14 +31,18 @@ function statusFromOpen(
       reason: item.reason,
     })),
     today,
+    evidence,
   );
-  const risk = status.reason.startsWith("Overdue:")
-    ? ("OVERDUE" as const)
-    : status.health === "CRITICAL" || status.health === "AT_RISK"
-      ? ("CRITICAL" as const)
-      : status.health === "ATTENTION"
-        ? ("WARNING" as const)
-        : ("GOOD" as const);
+  const risk =
+    status.label === "Inactive"
+      ? ("INACTIVE" as const)
+      : status.reason.startsWith("Overdue:")
+        ? ("OVERDUE" as const)
+        : status.health === "CRITICAL" || status.health === "AT_RISK"
+          ? ("CRITICAL" as const)
+          : status.health === "ATTENTION"
+            ? ("WARNING" as const)
+            : ("GOOD" as const);
   return {
     risk,
     plainEnglishStatus: status.label,
@@ -58,6 +56,7 @@ export async function finalizeProjectionStatus(
   today: string,
   operating: boolean,
   open: OpenStatusInput[],
+  requiresSamplingAnchor: boolean,
 ) {
   const missedCounts = await Promise.all([
     tx.sampleObligation.count({
@@ -80,7 +79,16 @@ export async function finalizeProjectionStatus(
         plainEnglishStatus: "Compliance issue",
         explanation: `${missedCount} requirement${missedCount === 1 ? " was" : "s were"} missed. Later work cannot repair a passed compliance deadline.`,
       }
-    : statusFromOpen(today, open, operating);
+    : statusFromOpen(today, open, {
+        operatingStatus: operating ? "OPERATING" : "FULLY_SHUT_DOWN",
+        requiresSamplingAnchor,
+        configurationConfirmed: system.ruleConfigurationConfirmed,
+        hasSamplingAnchor: system.serviceEvents.some(
+          ({ eventType }) =>
+            eventType === "STARTUP" ||
+            eventType === "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
+        ),
+      });
 
   await tx.complianceStatus.upsert({
     where: { coolingTowerSystemId: system.id },

@@ -71,6 +71,7 @@ export function EventRecorder({
   intentContext?: EventEntryContext;
 }) {
   const [ready, setReady] = useState(false);
+  const [submissionId, setSubmissionId] = useState("");
   const [eventSelected, setEventSelected] = useState(
     Boolean(initialSampleEventId || initialEventType),
   );
@@ -103,7 +104,13 @@ export function EventRecorder({
     initialSampleEventId || initialEventType || intentContext,
   );
   const advanceAfterSelection = useRef(false);
-  useEffect(() => setReady(true), []);
+  useEffect(() => {
+    const random = window.crypto.getRandomValues(new Uint32Array(4));
+    setSubmissionId(
+      Array.from(random, (part) => part.toString(16).padStart(8, "0")).join(""),
+    );
+    setReady(true);
+  }, []);
   useEffect(() => {
     if (!eventSelected || !advanceAfterSelection.current) return;
     advanceAfterSelection.current = false;
@@ -275,6 +282,7 @@ export function EventRecorder({
             </p>
           </div>
           <input type="hidden" name="systemId" value={systemId} />
+          <input type="hidden" name="submissionId" value={submissionId} />
           {returnTo && <input type="hidden" name="returnTo" value={returnTo} />}
           <input type="hidden" name="eventType" value={eventType} />
           {eventType === "LEGIONELLA_RESULT_RECEIVED" && (

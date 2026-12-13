@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
 import { AlertTriangle, ArrowLeft, RotateCcw } from "lucide-react";
 
 export default function OperationalError({
@@ -10,10 +9,6 @@ export default function OperationalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  useEffect(() => {
-    console.error("TowerTrack operational screen failed", error);
-  }, [error]);
-
   return (
     <section className="panel mx-auto max-w-2xl p-6" role="alert">
       <div className="flex items-start gap-3">
@@ -23,8 +18,8 @@ export default function OperationalError({
             TowerTrack could not save or load this screen
           </h1>
           <p className="mt-2 text-sm text-slate-600">
-            No changes were saved. Go back, review the required fields, and try
-            again. Your browser may preserve what you entered.
+            If you were saving a record, check All records before trying again.
+            Use the reference below when reporting the problem.
           </p>
           {error.digest && (
             <p className="mt-3 font-mono text-xs text-slate-500">

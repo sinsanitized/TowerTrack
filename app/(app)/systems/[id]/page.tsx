@@ -1,3 +1,4 @@
+import { inactiveComplianceStatus } from "@/lib/compliance-intelligence";
 import { safeReturnPath, workflowDestination } from "@/lib/workflow-context";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -671,6 +672,11 @@ export default async function SystemPage({
           </div>
         }
       />
+      {inactiveComplianceStatus(system.operatingStatus) && (
+        <p className="mb-4 text-sm font-bold text-slate-700">
+          Operating status: Inactive
+        </p>
+      )}
       {(invalidIntentContext ||
         resampleContextMismatch ||
         invalidResultContext) && (

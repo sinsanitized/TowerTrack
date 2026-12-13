@@ -10,7 +10,9 @@ function sessionSecret() {
   const secret = process.env.AUTH_SECRET || DEVELOPMENT_SECRET;
   if (
     process.env.NODE_ENV === "production" &&
-    (secret === DEVELOPMENT_SECRET || secret.length < 32)
+    (secret === DEVELOPMENT_SECRET ||
+      secret === "replace-with-at-least-32-random-characters" ||
+      secret.length < 32)
   )
     throw new Error(
       "AUTH_SECRET must be set to a unique value of at least 32 characters.",
@@ -21,8 +23,11 @@ function sessionSecret() {
 const key = () => new TextEncoder().encode(sessionSecret());
 const COOKIE = "towertrack_session";
 
-export async function createSession(user: { id: string; role: UserRole }) {
-  const token = await new SignJWT({ role: user.role })
+export async function createSession(user: {
+  id: string;
+  sessionVersion: number;
+}) {
+  const token = await new SignJWT({ sessionVersion: user.sessionVersion })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(user.id)
     .setIssuedAt()
@@ -45,10 +50,16 @@ export async function currentUser() {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, key());
-    if (!payload.sub) return null;
+    const { payload } = await jwtVerify(token, key(), {
+      algorithms: ["HS256"],
+    });
+    if (!payload.sub || typeof payload.sessionVersion !== "number") return null;
     return db.user.findFirst({
-      where: { id: payload.sub, active: true },
+      where: {
+        id: payload.sub,
+        active: true,
+        sessionVersion: payload.sessionVersion,
+      },
       select: {
         id: true,
         organizationId: true,

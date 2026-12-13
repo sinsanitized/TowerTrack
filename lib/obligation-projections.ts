@@ -242,6 +242,7 @@ export async function rebuildSystemComplianceProjections(
     today,
     operating,
     open,
+    currentRuleConfig.routineSampleEnabled === true,
   );
 
   return {

@@ -119,7 +119,7 @@ export default async function CalendarPage({
   const today = todayDateOnly();
   const requestedMonth =
     typeof params.month === "string" ? params.month : today.slice(0, 7);
-  const month = /^\d{4}-\d{2}$/.test(requestedMonth)
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth)
     ? requestedMonth
     : today.slice(0, 7);
   const bounds = calendarGridBounds(month);

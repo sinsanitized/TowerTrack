@@ -12,6 +12,23 @@ test.beforeEach(async ({ page }) => {
   await expect(page).toHaveURL("/");
 });
 
+test("invalid Calendar month falls back to the current month and keeps filters", async ({
+  page,
+}) => {
+  await page.goto("/calendar");
+  const month = page.getByRole("heading", {
+    level: 2,
+    name: /^[A-Za-z]+ \d{4}$/,
+  });
+  await expect(month).toBeVisible();
+  const currentMonth = await month.innerText();
+
+  const response = await page.goto("/calendar?month=2026-99&type=CLEAN");
+  expect(response?.ok()).toBe(true);
+  await expect(month).toHaveText(currentMonth);
+  await expect(page.getByLabel("Filter by visit type")).toHaveValue("CLEAN");
+});
+
 test("scheduler creates and reviews linked chemical addition and cleaning visits", async ({
   page,
 }) => {
@@ -125,6 +142,9 @@ test("scheduler creates and reviews linked chemical addition and cleaning visits
     page.getByText("Cleaning recorded for all towers in this job."),
   ).toBeVisible();
   await expect(page).toHaveURL(/month=2026-07&type=CLEAN&job=/);
+  const jobId = new URL(page.url()).searchParams.get("job");
+  expect(jobId).toBeTruthy();
+
   await page
     .getByRole("link", { name: "Back to Calendar", exact: true })
     .click();
@@ -144,7 +164,7 @@ test("scheduler creates and reviews linked chemical addition and cleaning visits
     );
     const daySchedule = page.locator(".fixed.inset-0");
     const visit = daySchedule
-      .getByRole("link")
+      .locator(`a[href*="job=${jobId}"]`)
       .filter({ hasText: `Towers: ${tower}` })
       .filter({ hasText: "100 Park Ave" });
     await expect(visit).toContainText("100 Park Ave");

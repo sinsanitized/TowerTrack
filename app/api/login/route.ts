@@ -1,3 +1,4 @@
+import { readRequestBody } from "@/lib/request-body";
 import bcrypt from "bcryptjs";
 import { createSession } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -25,7 +26,8 @@ function relativeRedirect(location: string) {
 }
 
 export async function POST(request: Request) {
-  const formData = await request.formData();
+  const formData = await readRequestBody(request, 8_192, "formData");
+  if (formData instanceof Response) return formData;
   const parsed = credentialsSchema.safeParse({
     email: formData.get("email"),
     password: formData.get("password"),
