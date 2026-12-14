@@ -54,7 +54,9 @@ export async function prepareProjectionRebuild(
   await tx.reportingObligation.updateMany({
     where: {
       coolingTowerSystemId: systemId,
-      obligationType: "NYS_ANNUAL_CERTIFICATION",
+      obligationType: {
+        in: ["NYS_ANNUAL_CERTIFICATION", "SUMMERTIME_HYPERHALOGENATION_DUE"],
+      },
       status: { in: ["PENDING", "SCHEDULED", "OVERDUE"] },
       latestDueDate: { lt: asUtc(today) },
     },

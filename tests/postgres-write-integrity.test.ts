@@ -137,6 +137,20 @@ describe.skipIf(!url)("Concurrent operational writes on PostgreSQL", () => {
       expect(single()).rejects.toThrow("REDIRECT"),
       expect(bulk()).rejects.toThrow("REDIRECT"),
     ]);
+    await expect(
+      completeAddVisitAction(
+        form({ jobId: job.id, completionDate: "2026-07-10" }),
+      ),
+    ).rejects.toThrow("different completion date");
+    await expect(
+      completeCleaningTowersAction(
+        form({
+          jobId: job.id,
+          systemIds: [systemId],
+          completionDate: "2026-07-12",
+        }),
+      ),
+    ).rejects.toThrow("different cleaning record");
     const records = await recordedCleaning(job.id);
     expect(records).toHaveLength(1);
     expect(
@@ -337,6 +351,84 @@ describe.skipIf(!url)("Concurrent operational writes on PostgreSQL", () => {
         },
       }),
     ).toBe(2);
+  });
+
+  it("rejects stale and changed recorder submissions without duplicating the event or audit", async () => {
+    const building = await fixture();
+    const systemId = building.systems[0].id;
+    const submissionId = randomBytes(16).toString("hex");
+    const fields = {
+      systemId,
+      submissionId,
+      eventType: "CLEANING_COMPLETED",
+      eventDate: day,
+      notes: "Original completion notes",
+    };
+    const save = (changes: Record<string, string> = {}) =>
+      recordServiceEventAction(form({ ...fields, ...changes }));
+    await expect(save({ submissionId: "" })).rejects.toThrow(
+      /submissionWarning=1.*out\+of\+date/,
+    );
+    const original = await Promise.allSettled([
+      save(),
+      save({ notes: "A competing edit" }),
+    ]);
+    const redirects = original.map((result) =>
+      result.status === "rejected" ? String(result.reason) : "",
+    );
+    expect(
+      redirects.filter((value) => value.includes("submissionWarning=1")),
+    ).toHaveLength(1);
+    expect(redirects.filter((value) => value.includes("?event="))).toHaveLength(
+      1,
+    );
+    const where = { coolingTowerSystemId: systemId, submissionId };
+    const saved = await db.serviceEvent.findFirstOrThrow({ where });
+    await expect(save({ notes: saved.notes! })).rejects.toThrow(
+      /already\+saved/,
+    );
+    await expect(
+      save({ notes: saved.notes!, eventDate: "2026-07-12" }),
+    ).rejects.toThrow(/submissionWarning=1.*different\+details/);
+    await expect(
+      voidServiceEventAction(
+        form({
+          eventId: saved.id,
+          confirmVoid: "yes",
+          reason: "Invalidate test completion",
+        }),
+      ),
+    ).rejects.toThrow("REDIRECT");
+    await expect(save({ notes: saved.notes! })).rejects.toThrow(
+      /submissionWarning=1.*corrected\+or\+voided/,
+    );
+    expect(await db.serviceEvent.count({ where })).toBe(1);
+    expect(
+      await db.auditLog.count({
+        where: { entityId: saved.id, action: "CREATED" },
+      }),
+    ).toBe(1);
+
+    const legacyKey = randomBytes(16).toString("hex");
+    const legacy = await db.serviceEvent.create({
+      data: {
+        coolingTowerSystemId: systemId,
+        recordedById: request.user.id,
+        submissionId: legacyKey,
+        eventType: "CLEANING_COMPLETED",
+        eventDate: asUtc(day),
+        notes: fields.notes,
+      },
+    });
+    await expect(save({ submissionId: legacyKey })).rejects.toThrow(
+      /submissionWarning=1.*already\+used/,
+    );
+    expect(
+      await db.serviceEvent.count({
+        where: { ...where, submissionId: legacyKey },
+      }),
+    ).toBe(1);
+    expect(await db.auditLog.count({ where: { entityId: legacy.id } })).toBe(0);
   });
 
   it("serializes import confirmations and retains a record committed before rollback", async () => {

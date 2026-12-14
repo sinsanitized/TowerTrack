@@ -313,7 +313,16 @@ export async function completeAddVisitAction(formData: FormData) {
     );
   const saved = await db.$transaction(async (tx) => {
     const job = await lockCleaningJob(tx, parsed.jobId, user.organizationId);
-    if (job.addVisit.status === VisitStatus.COMPLETED) return false;
+    if (job.addVisit.status === VisitStatus.COMPLETED) {
+      if (
+        !job.addVisit.performedDate ||
+        dateOnly(job.addVisit.performedDate) !== parsed.completionDate
+      )
+        throw new Error(
+          "This chemical addition already has a different completion date. Review the saved visit.",
+        );
+      return false;
+    }
     if (job.addVisit.status === VisitStatus.CANCELLED || job.addVisit.deletedAt)
       throw new Error("A cancelled chemical addition cannot be recorded.");
     await tx.visit.update({
@@ -398,11 +407,27 @@ async function recordCleaningTowers(
         cleaningJobId: job.id,
         coolingTowerSystemId: { in: parsed.systemIds },
       },
+      include: {
+        completedByServiceEvent: { select: { eventDate: true, status: true } },
+      },
       orderBy: { coolingTowerSystemId: "asc" },
     });
     if (targets.length !== new Set(parsed.systemIds).size)
       throw new Error("Every selected tower must belong to this cleaning job.");
-    if (targets.every((target) => target.completedByServiceEventId)) return;
+    if (targets.every((target) => target.completedByServiceEventId)) {
+      if (
+        targets.some(
+          ({ completedByServiceEvent: event }) =>
+            !event ||
+            event.status !== "ACTIVE" ||
+            dateOnly(event.eventDate) !== parsed.completionDate,
+        )
+      )
+        throw new Error(
+          "One or more selected towers already has a different cleaning record. Review the saved visit.",
+        );
+      return;
+    }
     if (targets.some((target) => target.completedByServiceEventId))
       throw new Error(
         "One or more selected towers already has a cleaning record.",

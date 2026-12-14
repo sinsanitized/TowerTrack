@@ -70,6 +70,35 @@ scoped to the tower and recorder. Existing rows keep their IDs and have a null
 key. Rehearse index creation on an isolated restore to estimate migration
 duration before starting the live upgrade.
 
+## Promote a release
+
+1. Create a pull request from `dev` to `main` after the release candidate is
+   committed. Review the exact diff, pending migrations, and GitHub **Quality**
+   results. Require an explicit CSI release decision before merging. Confirm
+   the resulting `main` revision passes its own checks and record its commit
+   SHA and image digest for deployment.
+2. Before deploying, verify the backup pair and obtain the last known-good
+   image and deployment configuration. Rehearse the database upgrade on an
+   isolated restore. Record the expected application interruption and tell
+   staff to sign in again if the session migration is pending.
+3. Deploy the approved revision with the production Compose and TLS
+   configuration. Check that both migrations finish, the application starts,
+   and `/api/health` returns success over HTTPS. Sign in with an authorized
+   operator and confirm the account's organization, tower records, Today,
+   Deadlines and Calendar. Compare a representative prior event and audit
+   entry with the operation's baseline. Use an isolated environment for any
+   test writes.
+4. Verify backup health, its latest complete encrypted database and uploads
+   pair, and independent alert delivery. Record the deployed revision and
+   sign-off evidence in CSI's internal records.
+
+If the rollout fails, stop new writes and capture the error reference,
+deployed image and Prisma migration state. Roll back the image and Compose
+configuration after checking the previous version against the applied schema
+on an isolated restore. For a failed migration or incompatible schema,
+retain the failed state and follow the incident runbook before attempting
+a forward fix or recovery cutover. [Incident runbook](docs/INCIDENT_RUNBOOK.md)
+
 ## Accounts, secrets and request limits
 
 The session-version migration adds one integer column to users. The first

@@ -1,3 +1,4 @@
+import { missingAnnualReporting } from "@/lib/compliance-projection/annual-reporting";
 import { db } from "@/lib/db";
 import { verifiedServiceEventWhere } from "@/lib/compliance-projection/evidence";
 import type { ObligationStatus } from "@prisma/client";
@@ -138,6 +139,14 @@ export async function planningRows({
     evidenceByTower.set(coolingTowerSystemId, evidence);
   }
 
+  const annual = await missingAnnualReporting(
+    db,
+    {
+      organizationId,
+      systemIds: systems.map(({ id }) => id),
+    },
+    today,
+  );
   const rows = systems.map((system) => {
     const evidence = evidenceByTower.get(system.id);
     const lastSample = evidence?.lastSample ?? null;
@@ -168,11 +177,13 @@ export async function planningRows({
         type: "QUARTERLY_COMPLIANCE_INSPECTION",
         category: "INSPECTION" as const,
       })),
-      ...system.reportingObligations.map((item) => ({
-        ...item,
-        type: item.obligationType,
-        category: "REPORTING_ACTION" as const,
-      })),
+      ...[...system.reportingObligations, ...(annual.get(system.id) ?? [])].map(
+        (item) => ({
+          ...item,
+          type: item.obligationType,
+          category: "REPORTING_ACTION" as const,
+        }),
+      ),
       ...system.maintenanceObligations.map((item) => ({
         ...item,
         type: item.obligationType,
@@ -476,6 +487,14 @@ export async function complianceDashboardRows({
       },
     },
   });
+  const annual = await missingAnnualReporting(
+    db,
+    {
+      organizationId,
+      systemIds: systems.map(({ id }) => id),
+    },
+    today,
+  );
   const rows = systems.map((system) => {
     const samples = system.sampleObligations
       .filter((item) =>
@@ -521,7 +540,12 @@ export async function complianceDashboardRows({
         date: dateOnly(item.triggerEvent.eventDate),
       },
     }));
-    const reports = system.reportingObligations.map((item) => ({
+    const reports = [
+      ...system.reportingObligations,
+      ...(annual.get(system.id) ?? []).filter((item) =>
+        obligationStatuses.includes(item.status),
+      ),
+    ].map((item) => ({
       id: item.id,
       type: item.obligationType,
       earliest: item.earliestDueDate ? dateOnly(item.earliestDueDate) : null,
@@ -594,10 +618,15 @@ export async function complianceDashboardRows({
     const profileJurisdiction = complianceJurisdictionForConfiguration(
       system.ruleConfiguration,
     );
+    const summertimeReports = reports.filter(
+      (item) => item.type === "SUMMERTIME_HYPERHALOGENATION_DUE",
+    );
     const summertimeDue =
-      reports.find(
-        (item) => item.type === "SUMMERTIME_HYPERHALOGENATION_DUE",
-      ) || null;
+      summertimeReports.find((item) =>
+        item.latest?.startsWith(`${currentYear}-`),
+      ) ??
+      summertimeReports[0] ??
+      null;
     const actionReports = reports.filter(
       (item) => item.type !== "SUMMERTIME_HYPERHALOGENATION_DUE",
     );

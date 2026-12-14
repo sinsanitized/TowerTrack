@@ -1,3 +1,4 @@
+import { missingAnnualReporting } from "@/lib/compliance-projection/annual-reporting";
 import { inactiveComplianceStatus } from "@/lib/compliance-intelligence";
 import { safeReturnPath, workflowDestination } from "@/lib/workflow-context";
 import { notFound } from "next/navigation";
@@ -224,6 +225,15 @@ export default async function SystemPage({
     db.ruleProfile.findMany(sharedRuleProfilesForReplay),
   ]);
   if (!system || !dashboardRow) notFound();
+  const annual = await missingAnnualReporting(
+    db,
+    {
+      organizationId: user.organizationId,
+      systemIds: [system.id],
+    },
+    todayDateOnly(),
+  );
+  system.reportingObligations.push(...(annual.get(system.id) ?? []));
   const upcomingCleaningJobs = await db.cleaningJob.findMany({
     where: {
       towers: { some: { coolingTowerSystemId: system.id } },
@@ -579,7 +589,8 @@ export default async function SystemPage({
                   : typeof query.workflowNotice === "string"
                     ? query.workflowNotice
                     : null;
-  const updateNoticeIsWarning = query.voidedEvent === "1";
+  const updateNoticeIsWarning =
+    query.voidedEvent === "1" || query.submissionWarning === "1";
   return (
     <>
       {returnTo && returnLabel && (

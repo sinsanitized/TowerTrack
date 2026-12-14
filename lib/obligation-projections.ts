@@ -1,4 +1,4 @@
-import { dateOnly, todayDateOnly } from "@/lib/date";
+import { asUtc, dateOnly, todayDateOnly } from "@/lib/date";
 import {
   annualNysCertificationObligation,
   annualSummertimeHyperhalogenationObligation,
@@ -160,21 +160,33 @@ export async function rebuildSystemComplianceProjections(
         obligationYear,
         currentRuleConfig.ruleSetVersion,
       );
-      await tx.reportingObligation.createMany({
-        data: [
-          {
-            ...obligationData(
-              annual,
-              systemId,
-              today,
-              "REPORTING_ACTION",
-              previouslyMissedIds,
-            ),
-            obligationType: annual.obligationType,
+      const existingPeriod = await tx.reportingObligation.findFirst({
+        where: {
+          coolingTowerSystemId: systemId,
+          obligationType: annual.obligationType,
+          latestDueDate: {
+            gte: asUtc(`${obligationYear}-01-01`),
+            lte: asUtc(`${obligationYear}-12-31`),
           },
-        ],
-        skipDuplicates: true,
+        },
+        select: { id: true },
       });
+      if (!existingPeriod)
+        await tx.reportingObligation.createMany({
+          data: [
+            {
+              ...obligationData(
+                annual,
+                systemId,
+                today,
+                "REPORTING_ACTION",
+                previouslyMissedIds,
+              ),
+              obligationType: annual.obligationType,
+            },
+          ],
+          skipDuplicates: true,
+        });
     }
   }
 

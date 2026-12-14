@@ -769,6 +769,7 @@ export function annualSummertimeHyperhalogenationObligation(
   return {
     triggerEventId,
     obligationType: "SUMMERTIME_HYPERHALOGENATION_DUE",
+    identityKey: `SUMMERTIME_HYPERHALOGENATION_DUE:${year}`,
     earliestDueDate: start,
     targetStartDate: start,
     targetEndDate: end,

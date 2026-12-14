@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
+import { missingAnnualReporting } from "@/lib/compliance-projection/annual-reporting";
 import { ObligationStatus, type Prisma, UserRole } from "@prisma/client";
-import { asUtc, dateOnly } from "@/lib/date";
+import { asUtc, dateOnly, todayDateOnly } from "@/lib/date";
 import { db } from "@/lib/db";
 import {
   lockSystemCompliance,
@@ -9,7 +11,22 @@ import type { ServiceEventCommand } from "@/lib/service-event-command";
 import {
   assertNoCleaningHyperConflict,
   assertValidLabResultSample,
+  eventDetailsObject,
 } from "@/lib/service-event-validation";
+
+function submissionFingerprint(command: ServiceEventCommand) {
+  const details = Object.entries(command.details).sort(([a], [b]) =>
+    a.localeCompare(b, "en"),
+  );
+  const payload = JSON.stringify([
+    command.eventType,
+    command.eventDate,
+    command.eventTimestamp?.toISOString() ?? null,
+    details,
+    command.notes,
+  ]);
+  return `v1:${createHash("sha256").update(payload).digest("hex")}`;
+}
 
 export async function recordServiceEvent({
   user,
@@ -30,6 +47,7 @@ export async function recordServiceEvent({
     throw new Error(
       "Routine bacteriological sampling is owner managed and may only be confirmed by an authorized office user.",
     );
+  const fingerprint = submissionId ? submissionFingerprint(command) : null;
   return db.$transaction(
     async (tx) => {
       await lockSystemCompliance(tx, systemId);
@@ -51,9 +69,19 @@ export async function recordServiceEvent({
             recordedById: user.id,
             submissionId,
           },
-          select: { id: true },
+          select: { id: true, status: true, details: true },
         });
-        if (prior) return { duplicateEventId: prior.id };
+        if (prior) {
+          const stored = eventDetailsObject(
+            prior.details,
+          ).submissionFingerprint;
+          if (!stored) return { submissionConflict: "unverified" } as const;
+          if (stored !== fingerprint)
+            return { submissionConflict: "changed" } as const;
+          if (prior.status !== "ACTIVE")
+            return { submissionConflict: "inactive" } as const;
+          return { duplicateEventId: prior.id };
+        }
       }
 
       if (
@@ -102,7 +130,10 @@ export async function recordServiceEvent({
           "External attribution is only available for externally managed Legionella work.",
         );
       }
-      let persistedDetails = { ...command.details } as Record<string, unknown>;
+      let persistedDetails = {
+        ...command.details,
+        ...(fingerprint ? { submissionFingerprint: fingerprint } : {}),
+      } as Record<string, unknown>;
       await assertNoCleaningHyperConflict(tx, {
         systemId,
         eventType: command.eventType,
@@ -196,7 +227,7 @@ export async function recordServiceEvent({
         const reportingObligationId = command.details.reportingObligationId;
         if (!reportingObligationId)
           throw new Error("Choose the exact reporting requirement submitted.");
-        const matchingObligation = await tx.reportingObligation.findFirst({
+        let matchingObligation = await tx.reportingObligation.findFirst({
           where: {
             id: reportingObligationId,
             coolingTowerSystemId: systemId,
@@ -214,6 +245,26 @@ export async function recordServiceEvent({
             triggerEvent: { select: { eventType: true, eventDate: true } },
           },
         });
+        if (!matchingObligation && reportType === "NYS_ANNUAL_CERTIFICATION") {
+          const annual = await missingAnnualReporting(
+            tx,
+            {
+              organizationId: user.organizationId,
+              systemIds: [systemId],
+            },
+            todayDateOnly(),
+          );
+          const candidate = annual
+            .get(systemId)
+            ?.find(
+              (item) =>
+                item.id === reportingObligationId &&
+                item.obligationType === reportType &&
+                item.earliestDueDate &&
+                dateOnly(item.earliestDueDate) <= command.eventDate,
+            );
+          if (candidate) matchingObligation = candidate;
+        }
         if (!matchingObligation)
           throw new Error(
             "That reporting requirement is not available for this tower.",

@@ -48,9 +48,16 @@ export async function correctServiceEvent({
   const submittedDetails = Object.fromEntries(
     Object.entries(command.details).filter(([, value]) => value != null),
   );
+  // The correction form edits the service facts, not who performed the work.
+  const performer = {
+    performedByResponsibility: existing.performedByResponsibility,
+    externalProviderName: existing.externalProviderName,
+    externalSource: existing.externalSource,
+  };
   const details = {
     ...eventDetailsObject(existing.details),
     ...submittedDetails,
+    ...performer,
   } as Prisma.InputJsonObject;
   const replacement = await db.$transaction(async (tx) => {
     const linkedCleaning = await lockLinkedCleaningVisit(
@@ -123,6 +130,7 @@ export async function correctServiceEvent({
         eventTimestamp: command.eventTimestamp,
         details,
         notes: command.notes,
+        ...performer,
         recordedById: user.id,
         correctedFromEventId: existing.id,
       },
@@ -178,6 +186,7 @@ export async function correctServiceEvent({
           eventTimestamp: existing.eventTimestamp?.toISOString() ?? null,
           details: existing.details,
           notes: existing.notes,
+          ...performer,
         },
         newValue: {
           eventType: command.eventType,
@@ -185,6 +194,7 @@ export async function correctServiceEvent({
           eventTimestamp: command.eventTimestamp?.toISOString() ?? null,
           details,
           notes: command.notes,
+          ...performer,
           replacementEventId: next.id,
           generated: projection,
         },

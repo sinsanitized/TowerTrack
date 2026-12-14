@@ -6,6 +6,12 @@ import { db as integrationClient } from "@/lib/db";
 import { createAssignedRuleProfileVersion } from "@/lib/rule-profile-version";
 import { compareProjectionOnRestore } from "@/lib/projection-reconciliation";
 import { complianceDashboardRows, planningRows } from "@/lib/queries";
+import { recordServiceEvent } from "@/lib/service-event-recording";
+import { parseServiceEventCommand } from "@/lib/service-event-command";
+import {
+  correctServiceEvent,
+  voidServiceEvent,
+} from "@/lib/service-event-history";
 import {
   lockSystemCompliance,
   rebuildSystemComplianceProjections,
@@ -892,6 +898,211 @@ integration.sequential("PostgreSQL compliance regressions", () => {
       ),
     ).toBe(dateOnly(nextRoutine.latestDueDate!));
   }, 30_000);
+
+  it("shows both new annual periods on January 1 without writing projections", async () => {
+    const { system, organization, user } = await createTower({
+      label: "calendar-rollover",
+      profileId: "nyc-2026",
+      configuration: "NYC_AND_NYS",
+    });
+    await recordSample(system.id, user.id, "2026-06-01");
+    const december = "2026-12-31";
+    const january = "2027-01-01";
+    await db!.$transaction((tx) =>
+      rebuildSystemComplianceProjections(tx, system.id, december),
+    );
+    const annualTypes = [
+      "NYS_ANNUAL_CERTIFICATION",
+      "SUMMERTIME_HYPERHALOGENATION_DUE",
+    ];
+    const readAnnual = async (today: string) => {
+      const [row] = await complianceDashboardRows({
+        organizationId: organization.id,
+        systemId: system.id,
+        includeMissed: true,
+        today,
+      });
+      return row.openObligations.filter((item) =>
+        annualTypes.includes(item.type),
+      );
+    };
+    const prior = await readAnnual(december);
+    expect(prior.map((item) => item.type)).toEqual(
+      expect.arrayContaining(annualTypes),
+    );
+    const rolled = await readAnnual(january);
+    expect(
+      rolled
+        .filter((item) => item.latest?.startsWith("2027-"))
+        .map((item) => item.type),
+    ).toEqual(expect.arrayContaining(annualTypes));
+    expect(rolled.map((item) => item.id)).toEqual(
+      expect.arrayContaining(prior.map((item) => item.id)),
+    );
+    const planning = await planningRows({
+      organizationId: organization.id,
+      systemId: system.id,
+      today: january,
+    });
+    expect(JSON.stringify(planning)).toContain("2027-11-01");
+    expect(
+      await db!.reportingObligation.count({
+        where: {
+          coolingTowerSystemId: system.id,
+          latestDueDate: { gte: asUtc(january) },
+        },
+      }),
+    ).toBe(0);
+
+    const certification = rolled.find(
+      (item) =>
+        item.type === "NYS_ANNUAL_CERTIFICATION" &&
+        item.latest === "2027-11-01",
+    )!;
+    vi.stubEnv("TOWERTRACK_TEST_CLOCK", "enabled");
+    vi.stubEnv("TOWERTRACK_TEST_DATE", january);
+    try {
+      await recordServiceEvent({
+        user: { id: user.id, organizationId: organization.id, role: user.role },
+        systemId: system.id,
+        command: parseServiceEventCommand({
+          eventType: "REPORT_SUBMITTED",
+          eventDate: january,
+          reportType: certification.type,
+          reportingObligationId: certification.id,
+          triggeringEventId: certification.trigger!.id,
+        }),
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const filed = await db!.reportingObligation.findUniqueOrThrow({
+      where: { id: certification.id },
+    });
+    expect(filed.status).toBe("COMPLETED");
+    expect(dateOnly(filed.latestDueDate!)).toBe("2027-11-01");
+    const summer = rolled.find(
+      (item) => item.type === annualTypes[1] && item.latest === "2027-08-31",
+    )!;
+    expect((await readAnnual(january)).map((item) => item.id)).toEqual(
+      expect.arrayContaining([...prior.map((item) => item.id), summer.id]),
+    );
+  });
+
+  it.each(["correction", "void", "backdate"] as const)(
+    "documents the annual identity gap after first-event %s",
+    async (change) => {
+      const { system, organization, user } = await createTower({
+        label: `annual-anchor-${change}`,
+        profileId: "nys-only",
+        configuration: "NYS_ONLY",
+      });
+      const first = await recordSample(system.id, user.id, "2026-06-01");
+      await recordSample(system.id, user.id, "2026-07-01");
+      const actor = { id: user.id, organizationId: organization.id };
+      const annualRows = () =>
+        db!.reportingObligation.findMany({
+          where: {
+            coolingTowerSystemId: system.id,
+            obligationType: "NYS_ANNUAL_CERTIFICATION",
+          },
+        });
+      await db!.$transaction((tx) =>
+        rebuildSystemComplianceProjections(tx, system.id, "2026-12-31"),
+      );
+      const [prior] = await annualRows();
+      expect(prior).toMatchObject({
+        triggerEventId: first.id,
+        status: "MISSED",
+      });
+      vi.stubEnv("TOWERTRACK_TEST_CLOCK", "enabled");
+      vi.stubEnv("TOWERTRACK_TEST_DATE", "2027-01-01");
+      try {
+        if (change === "correction") {
+          await correctServiceEvent({
+            user: actor,
+            eventId: first.id,
+            reason: "Correct collection date",
+            command: parseServiceEventCommand({
+              eventType: first.eventType,
+              eventDate: "2026-06-02",
+            }),
+          });
+        } else if (change === "void") {
+          await voidServiceEvent({
+            user: actor,
+            eventId: first.id,
+            reason: "Duplicate entry",
+          });
+        } else {
+          await recordSample(system.id, user.id, "2026-05-01");
+          await db!.$transaction((tx) =>
+            rebuildSystemComplianceProjections(tx, system.id, "2027-01-01"),
+          );
+        }
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      const rows = await annualRows();
+      expect(rows.some((item) => item.id === prior.id)).toBe(
+        change === "backdate",
+      );
+      expect(
+        rows.find((item) => dateOnly(item.latestDueDate!) === "2027-11-01")
+          ?.triggerEventId,
+      ).not.toBe(first.id);
+    },
+  );
+
+  it("keeps an external performer and source when correcting a service event", async () => {
+    const { system, organization, user } = await createTower({
+      label: "external-correction",
+      profileId: "nys-only",
+      configuration: "NYS_ONLY",
+    });
+    const performer = {
+      performedByResponsibility: "OTHER_VENDOR" as const,
+      externalProviderName: "Fictional Water Services",
+      externalSource: "Vendor result sheet",
+    };
+    const original = await db!.serviceEvent.create({
+      data: {
+        ...performer,
+        coolingTowerSystemId: system.id,
+        eventType: "ROUTINE_LEGIONELLA_SAMPLE_COLLECTED",
+        eventDate: asUtc("2026-06-01"),
+        recordedById: user.id,
+        details: performer,
+      },
+    });
+    const { replacementId } = await correctServiceEvent({
+      user: { id: user.id, organizationId: organization.id },
+      eventId: original.id,
+      reason: "Correct collection date",
+      command: parseServiceEventCommand(
+        {
+          eventType: original.eventType,
+          eventDate: "2026-06-02",
+        },
+        { today: "2026-12-31" },
+      ),
+    });
+    expect(
+      await db!.serviceEvent.findUniqueOrThrow({
+        where: { id: replacementId },
+      }),
+    ).toMatchObject({
+      ...performer,
+      recordedById: user.id,
+      details: performer,
+    });
+    const audit = await db!.auditLog.findFirstOrThrow({
+      where: { entityId: original.id, action: "CORRECTED" },
+    });
+    expect(audit.previousValue).toMatchObject(performer);
+    expect(audit.newValue).toMatchObject(performer);
+  });
 
   it("keeps annual certification periods stable across late rollover and rebuilds", async () => {
     const onTimeTower = await createTower({

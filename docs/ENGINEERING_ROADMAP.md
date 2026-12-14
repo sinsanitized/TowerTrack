@@ -577,3 +577,244 @@ subject to operator observation and individual approval.
 The last application revision passed all Phase 7 gates. Phase 8 verifies
 documentation formatting, links and whitespace. The local checks do not
 establish live service readiness or the status of CI for these local changes.
+
+## Final stabilization Phase 1 — Annual rollover and historical integrity
+
+Reviewed remote and local `dev` at `5cc17c1` using only synthetic local
+PostgreSQL data.
+
+- **P1 · Confirmed rollover gap.** Reading the same eligible NYC tower on
+  December 31, 2026 and January 1, 2027 exposes the same annual reporting rows
+  without a rebuild. A January 1 rebuild creates the 2027 NYS certification and
+  retains the 2026 rows while their anchor stays active. The 2027 summertime
+  obligation still fails to appear on that fixture. Its constructor lacks a
+  year-specific identity and the retained 2026 missed row occupies the same
+  projection ID. See `lib/obligation-projections.ts`,
+  `lib/obligation-engine.ts` and `lib/compliance-projection/data.ts`.
+- **P1 · Confirmed annual history gap.** Correcting or voiding the first event
+  removes the prior missed certification record at rebuild. Backdating a
+  different event preserves the old missed row in the tested case but moves
+  the next period to the new anchor. NYS certification has a year key, but
+  projection identity still depends on the first active event. Filing replay
+  additionally matches the stored obligation ID and trigger. Definitive
+  reconstruction of older links needs a reviewed mapping. See
+  `lib/compliance-projection/lifecycle.ts` and `event-replay.ts`.
+- **P2 · Assignment interpretation.** NYS annual certification selects the
+  configuration in force on November 1. The resolver chooses a covering
+  historical assignment when one exists and otherwise falls back to the
+  tower's configuration. Summer projection uses the configuration on the
+  rebuild date. Confirm how midyear changes, assignment gaps and startup with
+  no prior event should affect period creation before changing these policies.
+- **P2 · External attribution fixed.** The correction form does not edit the
+  performer. The replacement event and correction audit now preserve the
+  original responsibility, external provider and source. The correction actor
+  remains the recorder. No schema change or data rewrite is required.
+
+The added PostgreSQL tests cover the December/January read boundary, explicit
+rebuild, anchor correction, anchor void, backdating and external attribution.
+The annual cases document current defects. Preferred follow-up is a stable
+tower/type/year identity with a backward-compatible mapping for existing filing
+links. Agree on when a new period becomes visible, which effective assignment
+governs it, and how to handle no evidence or unresolvable historical links.
+Preserve historical rows and avoid automatic compliance claims. No annual
+calculation or applicability rule was changed in this phase.
+
+Phase 1 quality gates passed. Formatting, lint, typecheck, production build,
+both isolated PostgreSQL preparations, 378 Vitest tests and 55 Chromium tests
+completed successfully. No production data was accessed.
+
+### Approved rollover follow-up
+
+Today, Deadlines, Planning and tower details now derive missing current-year
+NYS certification and NYC summertime obligations from the scoped tower's
+verified events and existing rule resolver. Reads leave the database untouched.
+A normal certification submission can resolve the displayed obligation under
+the tower lock. The existing event transaction records the filing and rebuilds
+the projection.
+
+New summertime projections use a year-specific key. Rebuild retains an
+existing projection for the same period and marks expired annual rows missed
+before removing rebuildable rows. Existing configured deadline dates and
+filing identifiers remain in place. No migration is needed. First-event
+correction or void and historical filing reconciliation remain open as tracked
+above.
+
+Rollover follow-up passed formatting, lint, typecheck, production build, both
+isolated database preparations, 378 Vitest tests and 55 Chromium tests. The
+PostgreSQL regression also files the January certification through the normal
+write path and checks that the prior missed rows remain visible.
+
+## Final stabilization Phase 2 — Retry and transaction verification
+
+- **P1 · Confirmed and fixed.** Service-event recording treated any existing
+  submission key for the tower and recorder as success, even when the submitted
+  dates, notes, or linked evidence differed. A versioned fingerprint of the
+  parsed command is now stored in the event details and checked under the
+  existing tower lock before reporting success. The fingerprint reflects the
+  original request, before linked evidence or default vendor values are
+  resolved. Existing keys without a fingerprint require checking Tower records.
+  Retries against corrected or voided records also direct the user to history.
+  Separate keys still permit identical work. No schema migration is needed.
+- **P2 · Confirmed and fixed.** The focused reporting form lacked a retry key.
+  Both service-event entry routes now send one key per form. The interactive
+  recorder disables save while its key initializes. Old forms without a valid
+  key direct staff to Tower records with instructions to check before retrying.
+- **P2 · Confirmed and fixed.** Calendar treated changed completion dates as
+  exact retries for completed additions and all-completed cleanings. It now
+  checks the saved date or linked active event before accepting a retry.
+  Existing job-first and sorted tower locks, bulk rollback and audit
+  boundaries are preserved.
+- **Verified existing safeguard.** Legacy import confirmation serializes on an
+  organization-scoped batch and rejects a second confirmation. Its savepoints
+  isolate invalid rows. Rollback takes the same batch lock, locks towers in
+  stable order and checks for later records before removing imported data.
+  Existing PostgreSQL tests cover those paths and no import changes were needed.
+
+PostgreSQL coverage exercises concurrent equivalent requests, a lost response
+followed by an exact retry, simultaneous differing payloads, missing keys,
+legacy unfingerprinted keys, retries after void, legitimate repeated work and
+Calendar retries with different dates. Production data was outside this review.
+
+Phase 2 passed formatting, lint, typecheck, production build, both isolated
+database preparations, 379 Vitest tests and 55 Chromium tests. The next phase
+is release preparation and requires approval.
+
+## Final stabilization Phase 3 — Release preparation
+
+- **Migration rehearsal.** Built the pre-hardening schema from the checked-in
+  migrations at `62e6a3e`. Added a fictional organization, administrator and
+  read-only user, tower, original and replacement events, and a correction
+  audit. Archived it, restored it into a new local database, and applied the
+  two additive migrations. Compared the existing user, tower, event and audit
+  rows before and after. All six inspected rows matched. The two users received
+  session version zero and the two existing events retained null submission
+  keys. The small fixture does not establish production locking duration.
+- **Dependency security.** The release candidate's lockfile returned zero
+  production npm advisories and nine moderate development advisories. There
+  were no high or critical npm advisories. This result covers npm
+  dependencies. Verify base-image advisories under CSI's deployment process.
+- **Promotion controls.** GitHub reports the repository is public with
+  `main` as default. Remote `dev` at `5cc17c1` is 41 commits ahead of
+  `main` and zero behind. Neither branch has active rules or branch protection.
+  This leaves review and required checks unenforced by GitHub. CSI should
+  confirm intended visibility and enable its chosen controls before promotion.
+  No GitHub settings were changed.
+- **Handoff.** The release candidate changes remain local. The green Quality
+  run on `5cc17c1` predates these changes. Publish the approved candidate for
+  its own Quality run before reviewing the `dev` to `main` promotion.
+  The [deployment checklist](../DEPLOYMENT.md#promote-a-release) covers
+  promotion, smoke tests and rollback. The [readiness checklist](PRODUCTION_READINESS.md#operator-only-verification)
+  identifies the verification that requires CSI access.
+
+The local production build accepted a new login on the restored database,
+issued a Secure and HttpOnly cookie, and rendered Today with that session.
+A correctly signed old-format session without a version was denied. The
+password reset command wrote its audit event, revoked the previously valid
+session, and allowed login with the replacement password. The smoke test
+replayed the Secure cookie through loopback HTTP. CSI still needs to verify
+the actual HTTPS deployment.
+
+The image review reproduced a packaging defect on the previous hardened
+image. Next.js lists Playwright as an optional peer and it was present after
+development dependency pruning. The Dockerfile now strips Playwright from
+both the pruned and standalone trees while leaving the lockfile and browser
+test tooling intact. Prisma and tsx remain runtime dependencies.
+
+Formatting, lint, typecheck, production build, both isolated database
+preparations, 379 Vitest tests and 55 Chromium tests passed in the application
+quality suite.
+
+The Linux ARM64 production image built and exported locally. Its runtime
+filesystem inspection and container smoke test could not complete. The
+Docker daemon failed with an overlay metadata input/output error while
+creating the disposable PostgreSQL 17 container. The host reported about
+117 MiB free at the time. After clearing regenerable local build cache,
+Docker Desktop still reported that it was unable to start. Re-run the built
+image checks and PostgreSQL 17 smoke test on a healthy host before promoting
+the candidate. AMD64 was not verified. The separately verified local
+PostgreSQL restore and production-build sign-in tests passed.
+
+## Final stabilization Phase 4 — Residual risk and release decision
+
+| Priority | Classification and status                                                                                                                                                                                                                                                                                          | Release treatment                                                                                                                                                                            |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0-01    | **Open operator gate.** Synthetic migration and restore evidence exists. Live PITR, the encrypted database and uploads pair, restore access, timely alerts, and a recent successful full drill remain unverified.                                                                                                  | CSI backup operator completes and signs the recovery checklist before release.                                                                                                               |
+| P1-05    | **Confirmed packaging defect addressed.** The Dockerfile removes Playwright retained as Next.js's optional peer. The local ARM64 build exported. Final runtime inspection was interrupted by Docker storage failure. The lockfile audit found zero production advisories and nine moderate development advisories. | Require runtime inspection and startup with a synthetic PostgreSQL 17 restore on the deployment architecture before promotion.                                                               |
+| P1-07    | **Confirmed defect in an optional operator path.** The Lindiana apply CLI can update a matched tower without repeating the batch organization predicate, accept workbook dates as verified, and leave projections stale. The impact on any prior live import is unknown.                                           | Do not use the apply CLI for launch. CSI confirms whether any planned operation actually needs its staging-specific matching and whether historical batches need scoped reconciliation.      |
+| P2-02    | **Rollover fixed. Historical defect remains.** A January read derives the current period and the normal write records certification. Correcting or voiding the first event can erase a previously missed certification projection. Filing links still depend on the previous event anchor.                         | Compliance owner reviews historical attribution and signs off on the correction workflow for affected towers. Any identity migration needs a reviewed mapping and a restored-copy rehearsal. |
+| P2       | **Operational control gap.** GitHub reported a public repository and no active rules for `dev` or `main`. The local release changes lack their own CI run.                                                                                                                                                         | CSI confirms repository visibility and review requirements. The exact proposed release revision must pass Quality before promotion.                                                          |
+
+The previously fixed login, authorization, visit concurrency, web import
+rollback, rule versioning, unverified evidence, retry, and backup manifest
+findings remain closed in the tested paths. Production configuration, data
+volume and operator procedures require separate evidence.
+
+### Lindiana launch decision
+
+Repository references to the Lindiana commands are limited to the two npm
+scripts and their CLI implementation. Application startup, deployment and the
+web import flow have no dependency on either command. The requested
+address-and-tower-only launch does not need the apply CLI. It can promote
+spreadsheet dates to verified service events and assigns an unconfirmed NYC
+baseline to unmatched towers. The staging script's matching can help an
+operator reconcile legacy input, but the repository cannot establish CSI's
+manual usage. For a date-free launch, use approved tower setup information and
+confirm each jurisdiction. No Lindiana workbook, production records, or
+credentials were accessed, and the command was neither run nor removed.
+
+Evidence includes `scripts/apply-lindiana-staging.ts` and the separately
+authorized preview and confirmation flow in `lib/legacy-import/service.ts`.
+The web flow marks recognized dates unverified, so an operator preparing a
+date-free launch still needs a source containing only approved setup fields.
+
+### Projection and read-path latency
+
+Re-ran the existing harness on the same 1,000-tower synthetic PostgreSQL
+fixture with 78 events per tower. The wall time is the median of three warm
+samples. The write measurements use rolled-back benchmark transactions.
+Prisma's query events include transaction statements.
+
+| Local workload                        |   Median | Queries |
+| ------------------------------------- | -------: | ------: |
+| Rebuild a 78-event tower              |   144 ms |     331 |
+| Record sample, audit and rebuild      |   142 ms |     339 |
+| Correct sample, audit and rebuild     |   146 ms |     336 |
+| Planning across 1,000 towers          | 3,944 ms |      24 |
+| Today data across 1,000 towers        | 3,036 ms |      26 |
+| Deadline register across 1,000 towers | 5,732 ms |      24 |
+
+The earlier corresponding rebuild was 177 ms and 332 queries. Query count
+has remained close, and the replay loop still issues multiple statements by
+event type while holding the tower transaction lock. This creates a plausible
+risk with older histories, concurrent work on a tower and database network
+latency. The local benchmark does not measure production latency or concurrent
+load. Two idle or active connections were visible at the end of the run,
+which does not establish peak pool use.
+
+On the same fixture, earlier 1,000-tower Planning and Deadline medians were
+785 ms and 2,944 ms, with 10 and 13 queries respectively. The current reads
+also derive missing annual work and the Deadline result emitted 3,000 rows
+instead of 1,500. Query counts establish extra work, and host conditions
+differed across runs. Measure release-candidate p50 and p95 with a realistic
+staging dataset and the intended database configuration before deciding on
+a performance change. Record page load, write latency, event counts, lock
+wait and connection utilization. No performance tuning or app behavior change
+was made in Phase 4.
+
+Phase 4 documentation passed format and whitespace checks. The prior
+release-candidate quality run remains the application test evidence.
+The Docker check was retried and did not return a daemon status within the
+review window. Final container runtime verification remains open.
+
+### Release verification follow-up
+
+The exact Next.js standalone server artifact started against the isolated
+migrated fixture. It served CSS, accepted a new login with a Secure and HttpOnly
+cookie, rejected a pre-version session, and returned HTTP 200 for Today,
+Deadlines, Calendar, tower details and search. The test replayed the session on
+loopback and did not exercise a live TLS endpoint.
+
+The Docker image inspection timed out after 12 seconds even with free disk
+space restored. Host-level standalone evidence does not cover the Linux image
+runtime or PostgreSQL 17 container startup. Those checks remain release gates.
+The candidate remains local, awaiting a commit and its own GitHub Quality run.

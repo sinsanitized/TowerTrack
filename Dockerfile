@@ -7,7 +7,13 @@ FROM deps AS builder
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
-RUN npm run build && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
+# Next.js can retain its optional Playwright peer in both package trees.
+RUN npm run build && npm prune --omit=dev --ignore-scripts --no-audit --no-fund \
+    && rm -rf node_modules/@playwright node_modules/playwright node_modules/playwright-core \
+              node_modules/.bin/playwright node_modules/.bin/playwright-core \
+              .next/standalone/node_modules/@playwright \
+              .next/standalone/node_modules/playwright \
+              .next/standalone/node_modules/playwright-core
 
 FROM node:22-alpine AS runner
 WORKDIR /app

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import Link from "next/link";
 import { recordServiceEventAction } from "@/app/actions/service-events";
 import { ObligationIntelligenceCard } from "@/components/obligation-intelligence-card";
@@ -165,6 +166,11 @@ function ReportingRequirement({
             </p>
           )}
           <input type="hidden" name="systemId" value={systemId} />
+          <input
+            type="hidden"
+            name="submissionId"
+            value={randomBytes(16).toString("hex")}
+          />
           <input type="hidden" name="eventType" value="REPORT_SUBMITTED" />
           <label className="block">
             <span className="label">Actual submission date · Required</span>

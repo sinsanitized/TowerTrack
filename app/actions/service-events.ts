@@ -15,6 +15,15 @@ import { recordServiceEvent } from "@/lib/service-event-recording";
 import { serviceResponsibilityValues } from "@/lib/service-responsibility";
 import { safeReturnPath, withWorkflowNotice } from "@/lib/workflow-context";
 
+const submissionWarnings = {
+  unverified:
+    "This form was already used. Check Tower records before entering the work again.",
+  changed:
+    "This form already saved different details. Check Tower records before entering the work again.",
+  inactive:
+    "The record saved from this form was corrected or voided. Review Tower records before entering the work again.",
+};
+
 export async function recordServiceEventAction(formData: FormData) {
   const user = await requireRole([
     UserRole.ADMIN,
@@ -26,8 +35,14 @@ export async function recordServiceEventAction(formData: FormData) {
   const submissionId = z
     .string()
     .regex(/^[a-f0-9]{32}$/)
-    .optional()
-    .parse(formData.get("submissionId") || undefined);
+    .safeParse(formData.get("submissionId"));
+  if (!submissionId.success)
+    redirect(
+      withWorkflowNotice(
+        `/systems/${encodeURIComponent(systemId)}?view=history&submissionWarning=1`,
+        "This form is out of date. Check Tower records, then open a new form if you still need to save the work.",
+      ),
+    );
   const returnTo = safeReturnPath(formData.get("returnTo"));
   const command = parseServiceEventCommand(
     serviceEventInputFromFormData(formData),
@@ -36,8 +51,15 @@ export async function recordServiceEventAction(formData: FormData) {
     user,
     systemId,
     command,
-    submissionId,
+    submissionId: submissionId.data,
   });
+  if (result.submissionConflict)
+    redirect(
+      withWorkflowNotice(
+        `/systems/${encodeURIComponent(systemId)}?view=history&submissionWarning=1`,
+        submissionWarnings[result.submissionConflict],
+      ),
+    );
   revalidatePath("/");
   revalidatePath(`/systems/${systemId}`);
   if ("duplicateEventId" in result)

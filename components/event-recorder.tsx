@@ -848,7 +848,7 @@ export function EventRecorder({
             <SubmitButton
               className="min-h-11 w-full lg:w-auto"
               pendingLabel={`Saving ${primarySaveLabel.replace(/^Save /, "").toLowerCase()}…`}
-              disabled={Boolean(preview.error)}
+              disabled={!ready || Boolean(preview.error)}
             >
               {primarySaveLabel}
             </SubmitButton>
